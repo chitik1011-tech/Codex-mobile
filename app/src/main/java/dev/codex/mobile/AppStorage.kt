@@ -40,7 +40,10 @@ internal data class StoredThread(
     val project: String = "",
     val title: String = "New chat",
     val updated: Long = 0L,
-    val messages: List<Message> = emptyList()
+    val messages: List<Message> = emptyList(),
+    val pinned: Boolean = false,
+    val inputTokens: Int = 0,
+    val outputTokens: Int = 0
 )
 
 @Serializable
@@ -54,7 +57,9 @@ internal data class StoredAppSnapshot(
     val profiles: List<ProviderProfile> = emptyList(),
     val hiddenPresetNames: List<String> = emptyList(),
     val activeProfileName: String = "",
-    val plugins: PluginConfig = PluginConfig()
+    val plugins: PluginConfig = PluginConfig(),
+    val planOnly: Boolean = false,
+    val workerModels: List<String> = emptyList()
 )
 
 @Serializable
@@ -160,6 +165,23 @@ internal class AppStorage(context: Context) {
         decryptSecrets(encrypted).firstOrNull { it.profileName == profileName && it.baseUrl == baseUrl }
     }
 
+    private val pluginKey = stringPreferencesKey("plugin_credentials_aes_gcm_v1")
+
+    suspend fun storeSecret(id: String, value: String) = mutex.withLock {
+        require(id.length in 1..1024 && value.length <= 32_768)
+        store.edit { prefs ->
+            val secrets = decryptSecrets(prefs[pluginKey], "plugins").filterNot { it.profileName == id }.toMutableList()
+            if (value.isNotBlank()) secrets += ProviderSecret(id, "", value)
+            if (secrets.isEmpty()) prefs.remove(pluginKey)
+            else prefs[pluginKey] = encryptSecrets(secrets, "plugins")
+        }
+        Unit
+    }
+
+    suspend fun secret(id: String): String = mutex.withLock {
+        decryptSecrets(store.data.first()[pluginKey], "plugins").firstOrNull { it.profileName == id }?.apiKey.orEmpty()
+    }
+
     private fun decodeSnapshot(raw: String?): StoredAppSnapshot {
         if (raw == null) return StoredAppSnapshot()
         return try {
@@ -173,10 +195,10 @@ internal class AppStorage(context: Context) {
 
     private fun StoredAppSnapshot.bounded(): StoredAppSnapshot = copy(
         projects = projects.distinct().takeLast(100),
-        threads = threads.take(20).map { thread ->
+        threads = threads.take(64).map { thread ->
             thread.copy(
                 title = thread.title.take(160),
-                messages = thread.messages.takeLast(32).map { it.copy(text = it.text.take(12_000), image = null) }
+                messages = dev.codex.core.compactHistory(thread.messages, 64, 96_000).map { it.copy(image = null) }
             )
         },
         profiles = profiles.takeLast(40),
@@ -229,12 +251,13 @@ private fun parseCustomHeaders(raw: String): Map<String, String> {
     }
 }
 
-private fun encryptSecrets(secrets: List<ProviderSecret>): String {
+private fun encryptSecrets(secrets: List<ProviderSecret>, scope: String = "provider"): String {
     val cleartext = storageJson.encodeToString(secrets).toByteArray(Charsets.UTF_8)
     try {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, keystoreKey())
-        cipher.updateAAD(aad())
+        cipher.updateAAD(aad(scope))
+        require(cleartext.size <= 1_048_548) { "Credential storage limit reached" }
         val encrypted = cipher.doFinal(cleartext)
         val iv = cipher.iv
         require(iv.size == 12) { "Unexpected AES/GCM nonce size." }
@@ -247,7 +270,7 @@ private fun encryptSecrets(secrets: List<ProviderSecret>): String {
     }
 }
 
-private fun decryptSecrets(encoded: String?): List<ProviderSecret> {
+private fun decryptSecrets(encoded: String?, scope: String = "provider"): List<ProviderSecret> {
     if (encoded.isNullOrBlank()) return emptyList()
     val sealed = try {
         Base64.decode(encoded, Base64.NO_WRAP)
@@ -260,7 +283,7 @@ private fun decryptSecrets(encoded: String?): List<ProviderSecret> {
     val cleartext = try {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, keystoreKey(), GCMParameterSpec(128, nonce))
-        cipher.updateAAD(aad())
+        cipher.updateAAD(aad(scope))
         cipher.doFinal(ciphertext)
     } catch (_: Exception) {
         throw IllegalStateException("Saved provider credentials could not be decrypted. Re-enter them before sending.")
@@ -292,7 +315,7 @@ private fun keystoreKey(): SecretKey {
     return generator.generateKey()
 }
 
-private fun aad(): ByteArray =
-    "codex-mobile:provider-secrets:v1".toByteArray(Charsets.UTF_8)
+private fun aad(scope: String): ByteArray =
+    "codex-mobile:$scope-secrets:v1".toByteArray(Charsets.UTF_8)
 
 private const val KEY_ALIAS = "codex-mobile-provider-secrets-v1"

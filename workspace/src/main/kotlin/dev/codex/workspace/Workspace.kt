@@ -17,7 +17,7 @@ private val blocked = setOf(".git", ".ssh", ".gnupg", ".aws", ".npmrc", ".netrc"
 
 private fun visible(name: String): Boolean {
     val key = name.lowercase()
-    return key !in blocked && !key.startsWith(".env") && !key.startsWith(".codex-write-") &&
+    return key !in blocked && !key.startsWith(".env") && !key.startsWith(".codex-write-") && !key.startsWith(".codex-history-") &&
         key.substringAfterLast('.') !in setOf("key", "pem", "jks", "keystore", "p12", "pfx") &&
         name.isNotBlank() && name.none { it.isISOControl() || it.code == 92 }
 }
@@ -27,7 +27,52 @@ class Workspace(val root: File) {
         require(!Files.isSymbolicLink(root.toPath()) && (root.isDirectory || root.mkdirs())) { "Invalid project folder" }
     }
     private val base = root.canonicalFile
-    private val writeLock = Any()
+    private val writeLock = locks[(base.path.hashCode() and Int.MAX_VALUE) % locks.size]
+    private val baselines = Baselines(base)
+    private companion object { val locks = Array(32) { Any() } }
+
+    private fun normalized(path: String): String {
+        val file = resolve(path)
+        require(file != base && !file.isDirectory) { "Expected a file path" }
+        return file.relativeTo(base).invariantSeparatorsPath
+    }
+
+    private fun readOrNull(path: String) = if (resolve(path).exists()) read(path) else null
+
+    /** The original text, or null for a newly created or absent file. */
+    fun original(path: String): String? = synchronized(writeLock) {
+        val key = normalized(path)
+        baselines.read(key) { readOrNull(key) }
+    }
+
+    fun changes(): List<String> = synchronized(writeLock) {
+        baselines.paths().filter { key -> original(key) != readOrNull(key) }
+    }
+
+    /** Accept the current workspace and discard its previous undo baseline. */
+    fun checkpoint() = synchronized(writeLock) { baselines.clear() }
+
+    fun restore(path: String) = synchronized(writeLock) {
+        val key = normalized(path)
+        val before = baselines.read(key) { error("No local change for this file") }
+        if (before == null) {
+            if (resolve(key).exists()) delete(key)
+        } else write(key, before)
+        baselines.forget(key)
+    }
+
+    fun delete(path: String) = synchronized(writeLock) {
+        val key = normalized(path)
+        val file = resolve(key)
+        require(Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) { "Expected a regular file" }
+        val originalText = read(key)
+        baselines.remember(key) { originalText }
+        Files.delete(resolve(key).toPath())
+    }
+
+    internal fun children(dir: File): List<String> = checkNotNull(dir.listFiles()) { "Cannot list directory" }
+        .filter { visible(it.name) && !Files.isSymbolicLink(it.toPath()) }
+        .map { it.name + if (it.isDirectory) "/" else "" }.sorted()
 
     fun resolve(path: String): File {
         require(path.length in 1..1024 && !path.startsWith('/')) { "Expected a relative project path" }
@@ -71,9 +116,18 @@ class Workspace(val root: File) {
         val data = text.toByteArray()
         require(data.size <= TEXT_LIMIT && 0.toChar() !in text) { "Expected UTF-8 text of at most 2 MB" }
         synchronized(writeLock) {
-            val file = resolve(path)
-            require(file != base && !file.isDirectory) { "Expected file path" }
+            val key = normalized(path)
+            val file = resolve(key)
+            baselines.remember(key) { readOrNull(key) }
             val parent = checkNotNull(file.parentFile)
+            var ancestor = parent
+            while (ancestor != base && !ancestor.exists()) {
+                val ancestorPath = ancestor.relativeTo(base).invariantSeparatorsPath
+                require(baselines.read(ancestorPath) { null } == null) {
+                    "Accept or restore the deleted parent file first"
+                }
+                ancestor = checkNotNull(ancestor.parentFile)
+            }
             check(parent.isDirectory || parent.mkdirs()) { "Cannot create parent folders" }
             val temp = File.createTempFile(".codex-write-", null, parent)
             try {
@@ -137,6 +191,15 @@ class Workspace(val root: File) {
         local("apply_patch", Risk.WRITE, "Replace exactly one occurrence of oldText with newText.", "path", "oldText", "newText") { args ->
             patch(args.value("path"), args.value("oldText"), args.value("newText")); "Patched ${args.value("path")}"
         },
+        local("apply_codex_patch", Risk.WRITE, "Apply one *** Update File patch with exact unique context. Begin and end with *** Begin Patch and *** End Patch, use @@ on its own line before each hunk. Prefix unchanged lines with a space, removed lines with -, added lines with +.", "patch") { args ->
+            val patch = parseUpdate(args.value("patch"))
+            synchronized(writeLock) { write(patch.path, patch.applyTo(read(patch.path))) }
+            "Patched " + patch.path
+        },
+        local("delete_file", Risk.DESTRUCTIVE, "Delete a single project text file. Directories are forbidden.", "path") { args ->
+            delete(args.value("path"))
+            "Deleted " + args.value("path")
+        },
         local("run_command", Risk.EXECUTE, "Run a supported device command. Use help to list commands. No shell expansion.", "command", "cwd?") { args ->
             val (cwd, result) = command(args.value("command"), args["cwd"]?.jsonPrimitive?.content ?: ".")
             "cwd=$cwd\n$result"
@@ -161,5 +224,9 @@ private fun local(
         putJsonArray("required") { fields.filterNot { it.endsWith('?') }.forEach { add(it) } }
         put("additionalProperties", false)
     }, risk)
-    override suspend fun run(args: JsonObject): String = withContext(Dispatchers.IO) { action(args) }
+    override suspend fun run(args: JsonObject): String = withContext(Dispatchers.IO) {
+        require(args.keys.all { key -> fields.any { it.removeSuffix("?") == key } })
+        currentCoroutineContext().ensureActive()
+        action(args)
+    }
 }

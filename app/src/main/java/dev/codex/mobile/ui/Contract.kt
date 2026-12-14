@@ -8,7 +8,7 @@ import dev.codex.providers.ProviderProfile
 
 enum class Theme { SYSTEM, LIGHT, DARK }
 enum class Permission { READ_ONLY, CONFIRM, WORKSPACE }
-data class ThreadItem(val id: String, val project: String, val title: String, val updated: Long)
+data class ThreadItem(val id: String, val project: String, val title: String, val updated: Long, val pinned: Boolean = false)
 data class Approval(val name: String, val risk: Risk, val args: String)
 data class EditorTab(val path: String, val text: String, val dirty: Boolean = false)
 data class UiState(
@@ -28,6 +28,11 @@ data class UiState(
     val plugins: PluginConfig = PluginConfig(), val tools: List<ToolSpec> = emptyList(),
     val toolResult: String = "", val discovered: Map<String,List<String>> = emptyMap(),
     val githubConnected: Boolean = false, val deviceCode: String = "", val deviceUrl: String = "",
+    val planOnly: Boolean = false, val fetching: Boolean = false, val inputTokens: Int = 0,
+    val catalog: List<dev.codex.providers.DiscoveredModel> = emptyList(),
+    val activity: List<String> = emptyList(), val workerModels: List<String> = emptyList(),
+    val branch: String = "", val repo: String = "", val git: dev.codex.integrations.GitStatus? = null,
+    val stdioServers: List<String> = emptyList(),
     val notice: String = ""
 )
 
@@ -64,5 +69,13 @@ sealed interface Action {
     data class Invoke(val name: String, val args: String) : Action // JSON.
     data object ImportPlugins : Action
     data object ExportPlugins : Action
+    data class Pin(val id: String) : Action
+    data class Plan(val enabled: Boolean) : Action
+    data class Workers(val models: List<String>) : Action
+    data class DeleteFile(val path: String) : Action
+    data object Checkpoint : Action
+    data class Attach(val dataUrl: String) : Action
+    data class Imported(val name: String) : Action
+    data class Notice(val text: String) : Action
     data object Dismiss : Action
 }

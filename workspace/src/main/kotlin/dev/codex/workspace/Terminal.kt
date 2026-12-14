@@ -67,7 +67,9 @@ internal class Terminal(private val workspace: Workspace) {
                 require(args.size <= 1)
                 val folder = args.firstOrNull()?.let(::target) ?: dir
                 require(folder.isDirectory)
-                listOf("-1", folder.path)
+                val names = workspace.children(folder).joinToString("\n")
+                require(names.toByteArray().size <= 131072) { "Directory listing exceeds 128 KiB" }
+                return actualCwd to names
             }
             "grep" -> {
                 require(args.size == 2) { "grep literal file" }
@@ -107,6 +109,10 @@ internal class Terminal(private val workspace: Workspace) {
                     require(output.size() + count <= 131072) { "Command output exceeded 128 KiB" }
                     output.write(buffer, 0, count)
                 }
+            }
+            while (process.isAlive) {
+                check(System.nanoTime() - started < 15_000_000_000L) { "Command timed out after 15 seconds" }
+                delay(10)
             }
             val result = output.toString("UTF-8").replace(root.path, ".").trimEnd()
             return actualCwd to "$result\n[exit ${process.exitValue()}]"

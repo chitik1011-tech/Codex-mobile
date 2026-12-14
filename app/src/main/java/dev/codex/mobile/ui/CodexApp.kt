@@ -1,38 +1,26 @@
 package dev.codex.mobile.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import kotlinx.coroutines.launch
 
 internal enum class Pane(val title: String, val icon: ImageVector) {
@@ -46,134 +34,198 @@ internal enum class Pane(val title: String, val icon: ImageVector) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var pane by rememberSaveable { mutableStateOf(Pane.CHAT) }
-    var expanded by rememberSaveable { mutableStateOf(true) }
-    val snack = remember { SnackbarHostState() }
-    val holder = rememberSaveableStateHolder()
-    val navigate: (Pane) -> Unit = {
-        pane = it
-        if (drawer.isOpen) scope.launch { drawer.close() }
-    }
+    var sidebarExpanded by rememberSaveable { mutableStateOf(true) }
+    val snackbar = remember { SnackbarHostState() }
+    val navigate: (Pane) -> Unit = { target -> pane = target; if (drawer.isOpen) scope.launch { drawer.close() } }
+
     LaunchedEffect(state.notice) {
         if (state.notice.isNotBlank()) {
-            snack.showSnackbar(state.notice, withDismissAction = true)
+            snackbar.showSnackbar(state.notice, withDismissAction = true)
             dispatch(Action.Dismiss)
         }
     }
-    Surface(Modifier.fillMaxSize()) {
-        BoxWithConstraints(Modifier.safeDrawingPadding().imePadding()) {
-            val wide = maxWidth >= 640.dp
-            val split = maxWidth >= 760.dp && pane != Pane.CHAT
-            val desktopWidth = maxWidth >= 1120.dp
-            val showNav = wide && expanded && (!split || desktopWidth)
+    Surface(Modifier.fillMaxSize(), color = palette.background) {
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+            val wide = maxWidth >= 680.dp
+            val sidebarWidth = (maxWidth * .23f).coerceIn(240.dp, 304.dp)
+            val split = maxWidth >= 800.dp && pane != Pane.CHAT
+            val desktop = maxWidth >= 1080.dp
+            val showSidebar = wide && sidebarExpanded && (!split || desktop)
+            BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
             BackHandler(!drawer.isOpen && pane != Pane.CHAT) { navigate(Pane.CHAT) }
-            ModalNavigationDrawer(drawerContent = {
-                ModalDrawerSheet(Modifier.width(320.dp), drawerContainerColor = palette.surfaceVariant) {
-                    Row { Rail(pane, navigate); Navigation(state, dispatch, navigate) }
+            ModalNavigationDrawer(
+                drawerState = drawer,
+                gesturesEnabled = !showSidebar,
+                drawerContent = {
+                    ModalDrawerSheet(
+                        modifier = Modifier.width(304.dp),
+                        drawerContainerColor = palette.surfaceVariant,
+                        drawerShape = RoundedCornerShape(topEnd = 18.dp, bottomEnd = 18.dp)
+                    ) { Sidebar(state, dispatch, navigate, Modifier.fillMaxSize()) }
                 }
-            }, drawerState = drawer, gesturesEnabled = !showNav && (!wide || drawer.isOpen)) {
+            ) {
                 Row(Modifier.fillMaxSize()) {
-                    if (wide) Rail(pane, navigate)
-                    AnimatedVisibility(showNav, enter = expandHorizontally(), exit = shrinkHorizontally()) {
-                        Row { Navigation(state, dispatch, navigate); VerticalDivider() }
+                    AnimatedVisibility(
+                        visible = showSidebar,
+                        enter = expandHorizontally(),
+                        exit = shrinkHorizontally()
+                    ) {
+                        Sidebar(state, dispatch, navigate, Modifier.width(sidebarWidth).fillMaxHeight())
                     }
-                    if (split || pane == Pane.CHAT) {
-                        Column(Modifier.weight(1f)) {
-                            Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Glyph(Icons.Outlined.Menu, "Chats") {
-                                    if (wide && (!split || desktopWidth)) expanded = !expanded else scope.launch { drawer.open() }
-                                }
-                                Heading(state.threads.find { it.id == state.threadId }?.title ?: "New chat", Modifier.weight(1f))
-                                Glyph(Pane.FILES.icon, "Files", pane == Pane.FILES) { navigate(Pane.FILES) }
-                                Glyph(Pane.REVIEW.icon, "Review", pane == Pane.REVIEW) { navigate(Pane.REVIEW) }
-                                Glyph(Pane.TERMINAL.icon, "Terminal", pane == Pane.TERMINAL) { navigate(Pane.TERMINAL) }
-                            }
-                            holder.SaveableStateProvider("chat") { Conversation(state, dispatch, navigate) }
-                        }
-                    }
-                    if (split) VerticalDivider()
-                    if (pane != Pane.CHAT) {
-                        Column(Modifier.weight(if (split) 1.12f else 1f)) {
-                            Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (!split) Glyph(Icons.Outlined.Menu, "Chats") {
-                                    if (wide) expanded = !expanded else scope.launch { drawer.open() }
-                                }
-                                Choice(pane.title, Pane.entries.drop(1).map { it.title }) { name -> navigate(Pane.entries.first { it.title == name }) }
-                                Spacer(Modifier.weight(1f))
-                                if (pane == Pane.FILES || pane == Pane.REVIEW) Glyph(Icons.Outlined.Refresh, "Refresh") { dispatch(Action.Refresh) }
-                                Glyph(Icons.Outlined.Close, "Back to chat") { navigate(Pane.CHAT) }
-                            }
-                            HorizontalDivider()
-                            holder.SaveableStateProvider(pane.name) {
-                                when (pane) {
-                                    Pane.CHAT -> Unit
-                                    Pane.TASKS -> Tasks(state)
-                                    Pane.FILES -> Workspace(state, dispatch)
-                                    Pane.REVIEW -> Review(state, dispatch)
-                                    Pane.TERMINAL -> Terminal(state, dispatch)
-                                    Pane.SETTINGS -> Preferences(state, dispatch)
-                                    Pane.PLUGINS -> Plugins(state, dispatch, navigate)
-                                    Pane.TOOLS -> Tools(state, dispatch, navigate)
-                                }
-                            }
-                        }
+                    if (showSidebar) VerticalDivider(color = palette.outlineVariant)
+                    MainPane(state, dispatch, pane, navigate, split) {
+                        if (wide && (!split || desktop)) sidebarExpanded = !sidebarExpanded else scope.launch { drawer.open() }
                     }
                 }
             }
-            SnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
+            SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).padding(bottom = 12.dp))
         }
     }
     state.approval?.let { request ->
-        Verify("Allow " + request.name + "?", request.risk.name + "\n\n" + request.args, "Allow once",
-            { dispatch(Action.Approve(false)) }, { dispatch(Action.Approve(true)) })
+        Verify(
+            "Allow " + request.name + "?",
+            request.risk.name + "\n\n" + request.args,
+            "Allow once",
+            { dispatch(Action.Approve(false)) },
+            { dispatch(Action.Approve(true)) }
+        )
     }
 }
 
-@Composable private fun Rail(current: Pane, navigate: (Pane) -> Unit) {
-    Column(Modifier.width(52.dp).fillMaxHeight().background(palette.surfaceContainer).padding(vertical = 6.dp).verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Pane.entries.forEach { pane ->
-            if (pane == Pane.SETTINGS) HorizontalDivider(Modifier.width(24.dp))
-            Glyph(pane.icon, pane.title, current == pane) { navigate(pane) }
+@Composable private fun MainPane(
+    state: UiState,
+    dispatch: Dispatch,
+    pane: Pane,
+    navigate: (Pane) -> Unit,
+    split: Boolean,
+    toggleSidebar: () -> Unit
+) {
+    val holder = rememberSaveableStateHolder()
+    Row(Modifier.fillMaxSize()) {
+        if (split || pane == Pane.CHAT) {
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                TopBar(state, Pane.CHAT, toggleSidebar, navigate, dispatch)
+                holder.SaveableStateProvider("chat") { Conversation(state, dispatch, navigate) }
+            }
+        }
+        if (split) VerticalDivider(color = palette.outlineVariant)
+        if (pane != Pane.CHAT) {
+            Column(Modifier.weight(if (split) 1.12f else 1f).fillMaxHeight()) {
+                if (!split) TopBar(state, pane, toggleSidebar, navigate, dispatch)
+                if (split) {
+                    Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Choice(pane.title, Pane.entries.drop(1).map { it.title }, onPick = { name -> navigate(Pane.entries.first { it.title == name }) })
+                        Spacer(Modifier.weight(1f))
+                        if (pane == Pane.FILES || pane == Pane.REVIEW) Glyph(Icons.Outlined.Refresh, "Refresh") { dispatch(Action.Refresh) }
+                        Glyph(Icons.Outlined.Close, "Close panel") { navigate(Pane.CHAT) }
+                    }
+                    HorizontalDivider(color = palette.outlineVariant)
+                }
+                holder.SaveableStateProvider(pane.name) { PaneBody(state, dispatch, pane, navigate) }
+            }
         }
     }
 }
 
-@Composable private fun Navigation(state: UiState, dispatch: Dispatch, navigate: (Pane) -> Unit) {
+@Composable private fun PaneBody(state: UiState, dispatch: Dispatch, pane: Pane, navigate: (Pane) -> Unit) {
+    when (pane) {
+        Pane.CHAT -> Conversation(state, dispatch, navigate)
+        Pane.TASKS -> Tasks(state)
+        Pane.FILES -> Workspace(state, dispatch)
+        Pane.REVIEW -> Review(state, dispatch)
+        Pane.TERMINAL -> Terminal(state, dispatch)
+        Pane.SETTINGS -> Preferences(state, dispatch)
+        Pane.PLUGINS -> Plugins(state, dispatch, navigate)
+        Pane.TOOLS -> Tools(state, dispatch, navigate)
+    }
+}
+
+@Composable private fun TopBar(state: UiState, pane: Pane, toggleSidebar: () -> Unit, navigate: (Pane) -> Unit, dispatch: Dispatch) {
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Glyph(Icons.Outlined.Menu, "Toggle sidebar", onClick = toggleSidebar)
+        val title = if (pane == Pane.CHAT) state.threads.find { it.id == state.threadId }?.title ?: "New thread" else pane.title
+        Text(title, Modifier.weight(1f).padding(horizontal = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleMedium)
+        if (pane == Pane.CHAT) {
+            state.git?.let { Label("${it.changed.size} files", Modifier.padding(horizontal = 6.dp)) }
+            Glyph(Pane.FILES.icon, "Files", onClick = { navigate(Pane.FILES) })
+            Glyph(Pane.REVIEW.icon, "Review", onClick = { navigate(Pane.REVIEW) })
+            Glyph(Pane.TERMINAL.icon, "Terminal", onClick = { navigate(Pane.TERMINAL) })
+        } else {
+            if (pane == Pane.FILES || pane == Pane.REVIEW) Glyph(Icons.Outlined.Refresh, "Refresh") { dispatch(Action.Refresh) }
+            Glyph(Icons.Outlined.Close, "Back to chat", onClick = { navigate(Pane.CHAT) })
+        }
+    }
+}
+
+@Composable private fun Sidebar(state: UiState, dispatch: Dispatch, navigate: (Pane) -> Unit, modifier: Modifier) {
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
-    var search by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    Column(Modifier.width(268.dp).fillMaxHeight().background(palette.surfaceVariant).padding(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Heading("Codex Mobile", Modifier.weight(1f).padding(start = 8.dp))
-            Glyph(Icons.Outlined.Search, "Search chats", search) { search = !search; query = "" }
-        }
-        if (search) Field("Search chats", query) { query = it }
-        LazyColumn(Modifier.weight(1f)) {
+    val filtered = remember(query, state.threads) {
+        state.threads.filter { it.title.contains(query, true) || it.project.contains(query, true) }.sortedByDescending { it.updated }
+    }
+    val pinned = filtered.filter { it.pinned }
+    val recents = filtered.filterNot { it.pinned }
+    Column(modifier.background(palette.surfaceVariant).padding(horizontal = 10.dp, vertical = 8.dp)) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 10.dp)) {
             item {
-                Option("New chat", state.messages.isEmpty(), Icons.Outlined.EditNote) { dispatch(Action.Thread("")); navigate(Pane.CHAT) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label("Projects", Modifier.weight(1f).padding(start = 8.dp))
+                Option("New thread", icon = Icons.Outlined.EditNote) { dispatch(Action.Thread("")); navigate(Pane.CHAT) }
+                Option("Search", searching, Icons.Outlined.Search) { searching = !searching; query = "" }
+                if (searching) Field("Search threads and projects", query, Modifier.padding(4.dp)) { query = it }
+                Option("Plugins", icon = Pane.PLUGINS.icon) { navigate(Pane.PLUGINS) }
+                Option("GitHub & tools", icon = Pane.TOOLS.icon) { navigate(Pane.TOOLS) }
+                Option("Tasks", icon = Pane.TASKS.icon, detail = if (state.busy) "Running" else "") { navigate(Pane.TASKS) }
+            }
+            if (pinned.isNotEmpty()) {
+                item { SidebarSection("Pinned") }
+                items(pinned, key = { "pin-" + it.id }) { ThreadRow(it, state.threadId, dispatch, navigate) }
+            }
+            item {
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SidebarSection("Projects", Modifier.weight(1f))
                     Glyph(Icons.Outlined.CreateNewFolder, "Create project") { creating = true }
                 }
+                if (state.projects.isEmpty()) Option("Import folder", icon = Icons.Outlined.FolderOpen) { dispatch(Action.ImportFolder) }
             }
-            items(state.projects) { project ->
+            items(state.projects.filter { it.contains(query, true) }, key = { "project-" + it }) { project ->
                 Option(project, state.project == project, Icons.Outlined.Folder) { dispatch(Action.Project(project)); navigate(Pane.CHAT) }
             }
-            item { Label("Recents", Modifier.padding(8.dp)) }
-            items(state.threads.filter { it.title.contains(query, true) }, key = { it.id }) { thread ->
-                val minutes = (System.currentTimeMillis() - thread.updated) / 60000
-                val age = when {
-                    minutes < 1 -> "now"
-                    minutes < 60 -> minutes.toString() + "m"
-                    minutes < 1440 -> (minutes / 60).toString() + "h"
-                    else -> (minutes / 1440).toString() + "d"
-                }
-                Option(thread.title, thread.id == state.threadId, detail = age) { dispatch(Action.Thread(thread.id)); navigate(Pane.CHAT) }
-            }
+            item { SidebarSection("Recents") }
+            if (recents.isEmpty()) item { Label(if (query.isBlank()) "No recent threads" else "No matches", Modifier.padding(10.dp)) }
+            items(recents, key = { "recent-" + it.id }) { ThreadRow(it, state.threadId, dispatch, navigate) }
         }
-        Label("Independent client · Unaffiliated with OpenAI", Modifier.padding(8.dp))
+        Option("Settings", icon = Pane.SETTINGS.icon) { navigate(Pane.SETTINGS) }
     }
     if (creating) Prompt("New project", "Project name", cancel = { creating = false }) {
-        creating = false; dispatch(Action.Project(it)); navigate(Pane.FILES)
+        creating = false
+        dispatch(Action.Project(it))
+        navigate(Pane.FILES)
     }
+}
+
+@Composable private fun ThreadRow(item: ThreadItem, current: String, dispatch: Dispatch, navigate: (Pane) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            Option(item.title, item.id == current, detail = relativeAge(item.updated)) {
+                dispatch(Action.Thread(item.id))
+                navigate(Pane.CHAT)
+            }
+        }
+        Glyph(Icons.Outlined.PushPin, (if (item.pinned) "Unpin " else "Pin ") + item.title, item.pinned) {
+            dispatch(Action.Pin(item.id))
+        }
+    }
+}
+
+@Composable private fun SidebarSection(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier.padding(horizontal = 9.dp, vertical = 8.dp), color = palette.secondary, fontSize = 13.sp)
+}
+
+private fun relativeAge(updated: Long): String {
+    val minutes = ((System.currentTimeMillis() - updated) / 60000).coerceAtLeast(0)
+    return when { minutes < 1 -> "now"; minutes < 60 -> minutes.toString() + "m"; minutes < 1440 -> (minutes / 60).toString() + "h"; else -> (minutes / 1440).toString() + "d" }
 }

@@ -88,9 +88,11 @@ internal class GitHub(
         val page = (a.str("page") ?: "1").toInt().coerceIn(1, 10000)
         val query = mapOf("page" to page.toString(), "per_page" to "20")
         val action = a.need("action")
+        if (action == "account") return compact(api("user"))
         if (action == "repos") return compact(api("user/repos", query = query))
         val repo = "repos/${a.repo()}"
         val result = when (action) {
+            "commits" -> api("$repo/commits", query = query + ("sha" to a.str("branch")?.let(::validBranch)))
             "branches", "issues", "pulls" -> api("$repo/$action", query = query)
             "issue" -> api("$repo/issues/${a.numeric("id")}")
             "runs", "artifacts" -> {
@@ -117,9 +119,12 @@ internal class GitHub(
     }
 
     private fun compact(result: JsonElement): String {
-        val keys = setOf("id", "name", "full_name", "private", "default_branch", "path", "sha", "type", "number",
+        val keys = setOf("id", "login", "name", "full_name", "private", "default_branch", "path", "sha", "type", "number",
             "title", "body", "html_url", "state", "status", "conclusion", "head_branch", "expired", "size_in_bytes")
-        fun one(obj: JsonObject) = JsonObject(obj.filterKeys { it in keys })
+        fun one(obj: JsonObject) = buildJsonObject {
+            obj.filterKeys { it in keys }.forEach { (k, v) -> put(k, v) }
+            (obj["commit"] as? JsonObject)?.str("message")?.let { put("message", it.take(2048)) }
+        }
         return (if (result is JsonArray) JsonArray(result.map { one(it.jsonObject) }) else one(result.jsonObject)).toString().take(50000)
     }
 

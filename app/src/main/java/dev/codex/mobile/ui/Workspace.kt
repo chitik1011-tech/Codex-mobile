@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
     var browse by rememberSaveable(s.project) { mutableStateOf(tab == null) }
     var creating by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var collapsed by remember(s.project) { mutableStateOf(emptySet<String>()) }
     var preview by rememberSaveable { mutableStateOf(false) }
@@ -55,6 +56,7 @@ import kotlinx.coroutines.launch
                 Glyph(Icons.Outlined.FileDownload, "Export file") { send(Action.ExportFile) }
                 Glyph(Icons.Outlined.FindReplace, "Find and replace", find) { find = !find; preview = false }
                 Glyph(Icons.Outlined.Visibility, "Preview Markdown", preview) { preview = !preview; find = false }
+                Glyph(Icons.Outlined.Refresh, "Refresh workspace") { send(Action.Refresh) }
             }
         }
         if (s.tabs.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -74,11 +76,18 @@ import kotlinx.coroutines.launch
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
                 if (files.isEmpty()) item { Label("No files. Create a file or import a folder.", Modifier.padding(8.dp)) }
                 items(files, key = { it.path }) { file ->
-                    Box(Modifier.padding(start = (file.depth.coerceAtMost(10) * 12).dp)) {
-                        Option(file.path.substringAfterLast('/'), file.path == tab?.path,
-                            if (!file.directory) Icons.Outlined.Description else if (file.path in collapsed) Icons.Outlined.Folder else Icons.Outlined.FolderOpen) {
-                            if (file.directory) collapsed = if (file.path in collapsed) collapsed - file.path else collapsed + file.path
-                            else { browse = false; preview = false; send(Action.Open(file.path)) }
+                    Row(Modifier.fillMaxWidth().padding(start = (file.depth.coerceAtMost(10) * 12).dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            Option(file.path.substringAfterLast('/'), file.path == tab?.path,
+                                if (!file.directory) Icons.Outlined.Description else if (file.path in collapsed) Icons.Outlined.Folder else Icons.Outlined.FolderOpen) {
+                                if (file.directory) collapsed = if (file.path in collapsed) collapsed - file.path else collapsed + file.path
+                                else { browse = false; preview = false; send(Action.Open(file.path)) }
+                            }
+                        }
+                        if (!file.directory) {
+                            IconButton(onClick = { deleting = file.path }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Outlined.DeleteOutline, "Delete " + file.path, tint = palette.secondary)
+                            }
                         }
                     }
                 }
@@ -94,6 +103,9 @@ import kotlinx.coroutines.launch
     }
     closing?.let { path -> Verify("Discard unsaved edits?", path, "Discard", { closing = null }) {
         closing = null; send(Action.Close(path))
+    } }
+    deleting?.let { path -> Verify("Delete file?", "This removes the file from the project and can be restored from Changes.\n" + path, "Delete", { deleting = null }) {
+        deleting = null; send(Action.DeleteFile(path))
     } }
 }
 

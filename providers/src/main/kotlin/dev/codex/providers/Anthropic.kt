@@ -12,6 +12,7 @@ internal object Anthropic : ProtocolAdapter {
         ) else null)
         json(
             "model" to model, "stream" to streaming, "temperature" to temperature, "max_tokens" to maxOutput,
+            "speed" to if (speed == "priority") "fast" else null,
             "output_config" to config.takeIf { it.isNotEmpty() }, "system" to messages.system(),
             "messages" to messages.dialog("content", "assistant") { m -> buildList {
                 if (m.role == "tool") {
@@ -29,10 +30,17 @@ internal object Anthropic : ProtocolAdapter {
         )
     }
     override fun parse(value: JsonObject, output: Output) {
-        output.usage(value.obj("usage") ?: value.obj("message")?.obj("usage"))
+        val usage = value.obj("usage") ?: value.obj("message")?.obj("usage")
+        output.usage(usage)
+        if (usage?.num("input_tokens") != null) {
+            output.inputTokens += (usage.num("cache_creation_input_tokens") ?: 0) + (usage.num("cache_read_input_tokens") ?: 0)
+        }
         val index = value.num("index") ?: 0
         val delta = value.obj("delta")
-        if ((value.text("stop_reason") ?: delta?.text("stop_reason")) == "max_tokens") output.limitReached = true
+        when (value.text("stop_reason") ?: delta?.text("stop_reason")) {
+            "max_tokens", "model_context_window_exceeded" -> output.limitReached = true
+            "pause_turn", "refusal" -> error("Provider stopped generation")
+        }
         fun block(i: Int, item: JsonObject) {
             when (item.text("type")) {
                 "text" -> output.text.append(item.text("text").orEmpty())

@@ -18,3 +18,18 @@
 ProviderEngine реализует dev.codex.core.Model. Хозяин сессии ограничивает контекст с учётом context и maxOutput профиля. Для нового диалекта добавьте Protocol, реализацию ProtocolAdapter и проверку через MockWebServer. Инструменты передаются по списку, модель возвращает только описания вызовов. Право на реальное выполнение проверяет агентное ядро. Если модель меняется вместе с провайдером, начните отдельную сессию, чтобы история предыдущего проекта не попала к новому адресату.
 
 Для тестов модуля выполните ./gradlew :providers:test. Набор использует локальные HTTP-ответы без платных запросов и секретов.
+
+## Возможности моделей
+
+Для Azure OpenAI используйте адрес ресурса с окончанием `/openai/v1` и введите имя развёртывания в поле модели. Доступные в каталоге имена базовых моделей могут отличаться от этого имени. Для ключа Azure выбран заголовок `api-key`. Для временного токена Entra ID выберите Bearer. В приложении нет механизма его обновления. Ollama и OpenRouter используют совместимый с OpenAI Chat протокол. Произвольный сервер должен поддерживать один из четырёх форматов таблицы выше.
+
+Функция `catalog()` возвращает доступные метаданные OpenRouter, Claude и Gemini. Профиль учитывает только данные выбранной модели при совпадении протокола и адреса. Для каталога, содержащего только идентификаторы, список уровней reasoning основан на известных моделях. Произвольный ID передаётся как есть. Для неизвестного ID отдельно указанный effort передаётся на усмотрение сервера. В частности, для API OpenAI идентификатор Astra 6.3 записывается как `gpt-6.3-astra`. У совместимого API он может быть другим.
+
+Скорость по умолчанию наследуется от проекта API. **Fast и Ultrafast могут увеличить стоимость.** На поддерживаемых моделях OpenAI они передаются через `service_tier`, а в Claude Messages режим Fast передаётся через `speed`. При смене модели, включая резервную, платное переопределение сбрасывается. Доступность ускорения зависит от региона, квоты, модели и аккаунта. Профиль не подтверждает фактическую скорость генерации. При работе с инструментами семейства GPT-6 рекомендуется использовать Responses, поскольку отдельные модели ограничивают вызовы в Chat Completions.
+
+Сверено с документацией 14 декабря 2026 года.
+
+- [OpenAI Astra 6.3](https://developers.openai.com/api/docs/models/gpt-6.3-astra), [Fast](https://developers.openai.com/api/docs/guides/fast-mode), [Ultrafast](https://developers.openai.com/api/docs/guides/ultrafast-mode), [тарифы и доступность](https://developers.openai.com/api/docs/pricing)
+- [Azure OpenAI v1](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle) и [Ollama](https://docs.ollama.com/api/openai-compatibility)
+- [Claude Models](https://platform.claude.com/docs/en/api/models/list), [Effort](https://platform.claude.com/docs/en/build-with-claude/effort) и [Fast mode](https://platform.claude.com/docs/en/build-with-claude/fast-mode)
+- [Gemini Thinking](https://ai.google.dev/gemini-api/docs/thinking) и [OpenRouter Reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens)

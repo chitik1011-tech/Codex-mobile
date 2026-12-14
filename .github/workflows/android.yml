@@ -1,19 +1,27 @@
 name: Android
+
 on:
   pull_request:
   workflow_dispatch:
   push:
     branches: [main]
     tags: ['v*']
+
 permissions:
   contents: read
+
 concurrency:
   group: android-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    outputs:
+      summary: ${{ steps.diagnostics.outputs.summary }}
+      debug: ${{ steps.debug_apk.outputs.artifact-url }}
+      unsigned: ${{ steps.unsigned_apk.outputs.artifact-url }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,24 +32,167 @@ jobs:
           distribution: temurin
       - uses: gradle/actions/setup-gradle@v4
       - name: Check module boundaries and dependency versions
-        run: ./gradlew checkArchitecture :app:dependencies --configuration debugRuntimeClasspath
+        shell: bash
+        run: ./gradlew checkArchitecture :app:dependencies --configuration debugRuntimeClasspath --console=plain 2>&1 | tee "$RUNNER_TEMP/verify.log"
       - name: Compile and test
-        run: ./gradlew :app:testDebugUnitTest :core:test :workspace:test :providers:test :integrations:test :app:assembleDebug --continue
-      - name: Android lint
-        run: ./gradlew :app:lintDebug
+        shell: bash
+        run: |
+          ./gradlew :app:testDebugUnitTest :core:test :workspace:test :providers:test :integrations:test :app:assembleDebug :app:assembleDebugAndroidTest --continue --console=plain 2>&1 | tee "$RUNNER_TEMP/verify.log"
       - uses: actions/upload-artifact@v4
+        id: debug_apk
         with:
           name: Codex-Mobile-debug
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instrumentation
+          path: app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+      - name: Android lint
+        shell: bash
+        run: ./gradlew :app:lintDebug :app:assembleRelease --continue --console=plain 2>&1 | tee -a "$RUNNER_TEMP/verify.log"
+      - name: Extract failing source locations for the checks list
+        id: diagnostics
+        if: failure()
+        shell: python
+        run: |
+          import os, pathlib, re
+          log = pathlib.Path(os.environ['RUNNER_TEMP'], 'verify.log')
+          locations = []
+          for line in (log.read_text(errors='replace').splitlines() if log.exists() else []):
+              if line.startswith(('e: ', 'error: ')) or ' Error: ' in line:
+                  match = re.search(r'([a-zA-Z0-9_]+\.(?:kt|kts|java|xml):[0-9]+)(?::[0-9]+)?:? (.*)', line)
+                  if match:
+                      reason = re.match(r'[a-zA-Z ]{1,36}', match[2])
+                      message = match[1] + (' ' + reason[0].strip() if reason else '')
+                      symbol = re.match(r"Unresolved reference[: ]+['`]?([a-zA-Z_][a-zA-Z0-9_]{0,19})\b", match[2])
+                      if symbol:
+                          message += ' ' + symbol[1]
+                      locations.append(message)
+              failed = re.match(r'([.\w]+ > [\w ]+) FAILED$', line)
+              if failed:
+                  locations.append(failed[1].split('.')[-1])
+              if line.startswith('> Task ') and line.endswith(' FAILED'):
+                  locations.append(line.split()[2])
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print('summary=' + (', '.join(dict.fromkeys(locations))[:210] or 'See Gradle logs'), file=out)
+      - uses: actions/upload-artifact@v4
+        id: unsigned_apk
+        with:
+          name: Codex-Mobile-release-unsigned
+          path: app/build/outputs/apk/release/*-unsigned.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: reports
           path: '**/build/reports/'
-  release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+  diagnostics:
     needs: verify
+    if: failure() && needs.verify.result == 'failure'
+    name: Build diagnostics · ${{ needs.verify.outputs.summary }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: echo 'See verify logs and reports artifact for details.'
+  screenshots:
+    name: Android screenshots · ${{ matrix.device }}
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      phone: ${{ steps.summary.outputs.phone }}
+      tablet: ${{ steps.summary.outputs.tablet }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: phone
+            size: 1080x2220
+            density: 440
+          - device: tablet
+            size: 1600x2560
+            density: 320
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Codex-Mobile-debug
+          path: apks
+      - uses: actions/download-artifact@v4
+        with:
+          name: instrumentation
+          path: apks
+      - name: Allow emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run UI tests and capture PNGs
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash ci/capture.sh ${{ matrix.size }} ${{ matrix.density }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        id: captures
+        with:
+          name: Codex-Mobile-screenshots-${{ matrix.device }}
+          path: artifacts/
+          if-no-files-found: warn
+
+      - name: Report capture totals and failing test names
+        id: summary
+        if: always()
+        shell: python
+        env:
+          DEVICE: ${{ matrix.device }}
+          ARTIFACT: ${{ steps.captures.outputs.artifact-url }}
+        run: |
+          import os, pathlib, re
+          root = pathlib.Path('artifacts')
+          count = sum(1 for file in root.glob('*.png') if file.stat().st_size > 0)
+          errors = []
+          if (root / "failed.log").exists():
+              errors.extend(re.findall(r"Failure on line \d+", (root / "failed.log").read_text()))
+          for log in sorted(root.glob('test-*.log')):
+              text = log.read_text(errors='replace')
+              for test in re.findall(r'(?m)^\d+\) (\w+)\(dev\.codex\.mobile\.CodexScreenshotTest\)', text):
+                  errors.append(test)
+              errors.extend(re.findall(r"CodexScreenshotTest.kt:\d+", text)[:2])
+              for kind in re.findall(r'(?m)^[a-zA-Z0-9_.]+\.(\w+(?:Error|Exception)):', text):
+                  errors.append(kind)
+          detail = ','.join(dict.fromkeys(errors))[:80]
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print(f"{os.environ['DEVICE']}={count} PNG {detail} {os.environ['ARTIFACT']}", file=out)
+
+  packages:
+    name: Debug · ${{ needs.verify.outputs.debug }} · Unsigned · ${{ needs.verify.outputs.unsigned }}
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: echo 'The debug APK is installable. Production releases require signing.'
+
+  gallery:
+    name: Phone · ${{ needs.screenshots.outputs.phone }} · Tablet · ${{ needs.screenshots.outputs.tablet }}
+    if: always() && !cancelled() && needs.screenshots.result != 'skipped'
+    needs: screenshots
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: echo 'The screenshots artifacts include instrumentation logs.'
+
+  release:
+    name: Signed release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [verify, screenshots]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -54,7 +205,7 @@ jobs:
           java-version: '17'
           distribution: temurin
       - uses: gradle/actions/setup-gradle@v4
-      - name: Sign release APK
+      - name: Assemble signed release APK
         env:
           KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -62,11 +213,11 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -eu
+          test -n "$KEYSTORE"
           export SIGNING_FILE="$RUNNER_TEMP/release.jks"
           trap 'rm -f "$SIGNING_FILE"' EXIT
-          test -n "$KEYSTORE"
           printf '%s' "$KEYSTORE" | base64 --decode > "$SIGNING_FILE"
-          ./gradlew :app:assembleRelease --no-daemon
+          ./gradlew :app:assembleRelease --no-daemon --console=plain
       - name: Publish signed APK
         env:
           GH_TOKEN: ${{ github.token }}

@@ -23,8 +23,21 @@ data class McpServer(
 }
 
 /** Streamable HTTP client. Server requests for sampling, elicitation or local roots are never executed. */
-internal class Mcp(private val server: McpServer, private val token: String, private val http: OkHttpClient = transport) {
+internal class Mcp(private val server: McpServer, private val token: String, http: OkHttpClient = transport) {
     private val url = safeUrl(server.url, loopback = true)
+    // MCP credentials are scoped to the configured origin. Enforce this even when a caller
+    // injects a client with permissive redirect settings.
+    private val http = http.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .addNetworkInterceptor { chain ->
+            val target = chain.request().url
+            require(target.scheme == url.scheme && target.host == url.host && target.port == url.port) {
+                "MCP request escaped its configured origin"
+            }
+            chain.proceed(chain.request())
+        }
+        .build()
     private val counter = AtomicInteger()
     private var session: String? = null
     private var protocol: String? = null

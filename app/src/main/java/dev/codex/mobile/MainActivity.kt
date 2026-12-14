@@ -5,24 +5,27 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dev.codex.core.Message
 import dev.codex.mobile.ui.Action
 import dev.codex.mobile.ui.CodexApp
-import dev.codex.mobile.ui.EditorTab
 import dev.codex.mobile.ui.Permission
 import dev.codex.mobile.ui.Theme
 import dev.codex.mobile.ui.ThreadItem
 import dev.codex.mobile.ui.UiState
+import dev.codex.providers.Auth
+import dev.codex.providers.ProviderEngine
 import dev.codex.providers.ProviderProfile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import java.util.UUID
+import kotlinx.coroutines.launch
 
-/** Application entry point for the independent Android client. */
 class MobileApplication : Application()
 
 class MainActivity : ComponentActivity() {
@@ -38,60 +41,81 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Owns screen state until the storage and execution services are wired.
- *
- * Unsupported operations report that no work was performed. In particular, provider
- * credentials are never retained in this in-memory state or sent over the network.
+ * Runs plain-text model requests and stores session metadata locally. Tool execution, project
+ * folder access, and multi-step agent orchestration remain separate unconnected capabilities.
  */
-class CodexViewModel : ViewModel() {
+class CodexViewModel(application: Application) : AndroidViewModel(application) {
+    private val storage = AppStorage(application)
     private val mutableState = MutableStateFlow(
         UiState(
             profiles = ProviderProfile.presets,
-            notice = "Independent client shell ready. Provider, project storage, and agent execution are not connected yet."
+            notice = "Independent client. Provider credentials and session history are stored on this device; tool execution is not connected."
         )
     )
     val state = mutableState.asStateFlow()
 
+    private val ready = CompletableDeferred<Unit>()
+    private var threadMessages: MutableMap<String, List<Message>> = mutableMapOf()
+    private var hiddenPresetNames: List<String> = emptyList()
+    private var requestJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            try {
+                applySnapshot(storage.loadSnapshot())
+            } catch (_: Exception) {
+                mutableState.update { it.copy(notice = "Could not load saved settings. Existing data was left untouched.") }
+            } finally {
+                ready.complete(Unit)
+            }
+        }
+    }
+
     fun dispatch(action: Action) {
+        viewModelScope.launch {
+            ready.await()
+            handle(action)
+        }
+    }
+
+    private suspend fun handle(action: Action) {
         when (action) {
-            is Action.Appearance -> mutableState.update { it.copy(theme = action.theme) }
-            is Action.Access -> mutableState.update { it.copy(permission = action.permission) }
+            is Action.Appearance -> { mutableState.update { it.copy(theme = action.theme) }; persist() }
+            is Action.Access -> { mutableState.update { it.copy(permission = action.permission) }; persist() }
             is Action.Project -> selectProject(action.name)
             is Action.Thread -> selectThread(action.id)
-            is Action.Send -> unavailable("No provider request was sent. Secure credential storage and the agent runtime are not connected.")
-            Action.Stop -> unavailable("No agent run is active.")
-            Action.Retry -> unavailable("There is no saved provider request to retry.")
+            is Action.Send -> sendMessage(action.text)
+            Action.Stop -> {
+                requestJob?.cancel()
+                mutableState.update { it.copy(busy = false, status = "Cancelled", notice = "The provider request was cancelled.") }
+            }
+            Action.Retry -> retryLast()
             is Action.Approve -> mutableState.update { it.copy(approval = null, notice = "No tool action was awaiting approval.") }
-            Action.PickImage -> unavailable("Image attachment is not connected.")
+            Action.PickImage -> unavailable("Image input is not connected.")
             Action.RemoveImage -> mutableState.update { it.copy(imageAttached = false) }
-            is Action.SaveProfile -> saveProfile(action.profile)
-            is Action.Select -> mutableState.update { state ->
-                state.copy(profile = action.profile, notice = "Provider selection is in memory only. Credentials are not stored and requests remain disabled.")
-            }
-            is Action.DeleteProfile -> mutableState.update { state ->
-                val remaining = state.profiles.filterNot { it.name == action.name }
-                state.copy(
-                    profiles = remaining,
-                    profile = state.profile?.takeUnless { it.name == action.name },
-                    notice = "Removed this provider from the current session."
-                )
-            }
-            Action.LoadModels -> unavailable("Model discovery is not connected; no network request was made.")
+            is Action.SaveProfile -> saveProfile(action.profile, action.key, action.headers)
+            is Action.Select -> selectProfile(action.profile)
+            is Action.DeleteProfile -> deleteProfile(action.name)
+            Action.LoadModels -> fetchModels()
             Action.ImportFolder -> unavailable("Folder access through Android's Storage Access Framework is not connected.")
             Action.ExportFile -> unavailable("File export is not connected; no file was written.")
             Action.Refresh -> unavailable("Project files and diffs are not connected.")
             is Action.Open -> unavailable("Project file access is not connected.")
             is Action.Edit -> unavailable("No project file was edited.")
             is Action.Save -> unavailable("No project file was written.")
-            is Action.Close -> mutableState.update { state ->
-                state.copy(tabs = state.tabs.filterNot { it.path == action.path }, activePath = if (state.activePath == action.path) "" else state.activePath)
+            is Action.Close -> mutableState.update { current ->
+                current.copy(
+                    tabs = current.tabs.filterNot { it.path == action.path },
+                    activePath = if (current.activePath == action.path) "" else current.activePath
+                )
             }
             is Action.Restore -> unavailable("Checkpoint storage is not connected.")
             is Action.Run -> unavailable("No command was executed. The Android terminal integration is not connected.")
-            is Action.Configure -> mutableState.update {
-                it.copy(plugins = action.config, notice = "Plugin settings apply to this session only; plugin execution is not connected.")
+            is Action.Configure -> {
+                mutableState.update { it.copy(plugins = action.config, notice = "Plugin settings apply to this device; plugin execution is not connected.") }
+                persist()
             }
-            is Action.Secret -> unavailable("Credential storage is not connected. The secret was discarded.")
+            is Action.Secret -> unavailable("This plugin credential is not connected to an encrypted plugin store; the submitted value was discarded.")
             is Action.Authorize -> unavailable("GitHub device authorization is not connected.")
             is Action.Discover -> unavailable("MCP discovery is not connected.")
             is Action.Invoke -> unavailable("Tool invocation is not connected; no tool ran.")
@@ -101,50 +125,221 @@ class CodexViewModel : ViewModel() {
         }
     }
 
-    private fun selectProject(name: String) {
-        val projectName = name.trim()
-        if (projectName.isEmpty()) {
-            unavailable("Choose a project name.")
-            return
-        }
-        mutableState.update { state ->
-            state.copy(
-                project = projectName,
-                projects = (state.projects + projectName).distinct(),
-                notice = "Selected '$projectName' for this session. No device folder was opened or created."
-            )
+    private suspend fun saveProfile(profile: ProviderProfile, key: String, headers: String) {
+        try {
+            profile.validate()
+            applySnapshot(storage.saveProfile(profile, key, headers))
+            mutableState.update { it.copy(notice = "Provider profile saved. Credentials are encrypted with Android Keystore.") }
+        } catch (e: Exception) {
+            mutableState.update { it.copy(notice = safeMessage(e, "Could not save this provider profile.")) }
         }
     }
 
-    private fun selectThread(id: String) {
+    private suspend fun selectProfile(profile: ProviderProfile) {
+        try {
+            applySnapshot(storage.selectProfile(profile))
+            mutableState.update { it.copy(notice = "Selected provider '" + profile.name + "'.") }
+        } catch (e: Exception) {
+            mutableState.update { it.copy(notice = safeMessage(e, "Could not select this provider.")) }
+        }
+    }
+
+    private suspend fun deleteProfile(name: String) {
+        try {
+            applySnapshot(storage.deleteProfile(name))
+            mutableState.update { it.copy(notice = "Deleted provider profile and its encrypted credentials.") }
+        } catch (e: Exception) {
+            mutableState.update { it.copy(notice = safeMessage(e, "Could not delete this provider.")) }
+        }
+    }
+
+    private suspend fun fetchModels() {
+        val profile = mutableState.value.profile
+        if (profile == null) { unavailable("Select a provider first."); return }
+        try {
+            val secret = credentialsFor(profile)
+            val models = ProviderEngine(profile, secret?.apiKey.orEmpty(), secret?.headers.orEmpty()).models()
+            mutableState.update { it.copy(models = models, notice = "Loaded " + models.size + " model IDs from " + profile.name + ".") }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            mutableState.update { it.copy(notice = safeMessage(e, "Could not fetch models. Check the URL, credentials, and network.")) }
+        }
+    }
+
+    private suspend fun sendMessage(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val current = mutableState.value
+        if (current.busy) { unavailable("A provider request is already running. Wait for it to finish or cancel it."); return }
+        val profile = current.profile
+        if (profile == null) { unavailable("Choose and save a provider before sending a request."); return }
+        if (profile.model.isBlank()) { unavailable("Enter a model ID in provider settings before sending."); return }
+
+        val threadId = current.threadId.ifBlank { java.util.UUID.randomUUID().toString() }
+        val messages = (threadMessages[threadId] ?: current.messages).takeLast(31) + Message("user", clean)
+        threadMessages[threadId] = messages
+        val now = System.currentTimeMillis()
+        val oldTitle = current.threads.firstOrNull { it.id == threadId }?.title ?: "New chat"
+        val title = if (oldTitle == "New chat") clean.take(72) else oldTitle
+        val thread = ThreadItem(threadId, current.project, title, now)
         mutableState.update { state ->
-            val threadId = id.ifBlank { UUID.randomUUID().toString() }
-            val existing = state.threads.firstOrNull { it.id == threadId }
-            val thread = existing ?: ThreadItem(threadId, state.project, "New chat", System.currentTimeMillis())
             state.copy(
                 threadId = threadId,
-                threads = if (existing == null) listOf(thread) + state.threads else state.threads,
-                messages = emptyList(),
+                threads = (listOf(thread) + state.threads.filterNot { it.id == threadId }).take(20),
+                messages = messages,
                 stream = "",
-                notice = "Threads are held in memory only and are not saved yet."
+                busy = true,
+                status = "Connecting to " + profile.name,
+                notice = ""
+            )
+        }
+        persist()
+        requestJob = viewModelScope.launch { performRequest(threadId, profile, messages) }
+    }
+
+    private suspend fun retryLast() {
+        val current = mutableState.value
+        if (current.busy) { unavailable("A provider request is already running."); return }
+        val profile = current.profile
+        if (profile == null) { unavailable("Choose a provider before retrying."); return }
+        val messages = threadMessages[current.threadId] ?: current.messages
+        val lastUserIndex = messages.indexOfLast { it.role == "user" }
+        if (lastUserIndex < 0) { unavailable("This thread has no user message to retry."); return }
+        val retryHistory = messages.take(lastUserIndex + 1)
+        threadMessages[current.threadId] = retryHistory
+        mutableState.update { it.copy(messages = retryHistory, stream = "", busy = true, status = "Retrying", notice = "") }
+        persist()
+        requestJob = viewModelScope.launch { performRequest(current.threadId, profile, retryHistory) }
+    }
+
+    private suspend fun performRequest(threadId: String, profile: ProviderProfile, messages: List<Message>) {
+        try {
+            val secret = credentialsFor(profile)
+            val reply = ProviderEngine(profile, secret?.apiKey.orEmpty(), secret?.headers.orEmpty())
+                .complete(messages, emptyList()) { delta ->
+                    mutableState.update { current ->
+                        if (current.threadId == threadId) current.copy(stream = current.stream + delta, status = "Receiving response")
+                        else current
+                    }
+                }
+            val updatedMessages = (messages + reply.message).takeLast(32)
+            threadMessages[threadId] = updatedMessages
+            updateThreadMessages(threadId, updatedMessages, reply.inputTokens + reply.outputTokens)
+            persist()
+        } catch (e: CancellationException) {
+            mutableState.update { current ->
+                if (current.threadId == threadId) current.copy(status = "Cancelled", notice = "The provider request was cancelled.")
+                else current
+            }
+            throw e
+        } catch (e: Exception) {
+            mutableState.update { current ->
+                if (current.threadId == threadId) current.copy(notice = safeMessage(e, "Provider request failed. Check URL, credentials, model ID, and connectivity."))
+                else current
+            }
+        } finally {
+            mutableState.update { current ->
+                if (current.threadId == threadId) current.copy(busy = false, stream = "", status = if (current.status == "Cancelled") "Cancelled" else "")
+                else current.copy(busy = false)
+            }
+            requestJob = null
+        }
+    }
+
+    private suspend fun credentialsFor(profile: ProviderProfile): ProviderSecret? {
+        val secret = storage.credentials(profile.name, profile.baseUrl)
+        if (profile.auth != Auth.NONE && secret?.apiKey.isNullOrBlank() && secret?.headers.isNullOrEmpty()) {
+            throw IllegalStateException("No credentials are saved for '" + profile.name + "'. Enter an API key or custom header.")
+        }
+        return secret
+    }
+
+    private suspend fun updateThreadMessages(threadId: String, messages: List<Message>, tokens: Int) {
+        mutableState.update { current ->
+            if (current.threadId == threadId) current.copy(messages = messages, tokens = tokens)
+            else current.copy(tokens = tokens)
+        }
+    }
+
+    private suspend fun selectProject(name: String) {
+        val projectName = name.trim()
+        if (projectName.isEmpty()) { unavailable("Choose a project name."); return }
+        mutableState.update { current ->
+            current.copy(project = projectName, projects = (current.projects + projectName).distinct(),
+                notice = "Selected '" + projectName + "' for this session. No device folder was opened or created.")
+        }
+        persist()
+    }
+
+    private suspend fun selectThread(id: String) {
+        val current = mutableState.value
+        val threadId = id.ifBlank { java.util.UUID.randomUUID().toString() }
+        val existing = current.threads.firstOrNull { it.id == threadId }
+        val thread = existing ?: ThreadItem(threadId, current.project, "New chat", System.currentTimeMillis())
+        val messages = threadMessages[threadId].orEmpty()
+        mutableState.update {
+            it.copy(threadId = threadId,
+                threads = if (existing == null) (listOf(thread) + it.threads).take(20) else it.threads,
+                messages = messages, stream = "", tokens = 0, notice = "")
+        }
+        persist()
+    }
+
+    private suspend fun persist() {
+        val current = mutableState.value
+        val snapshot = StoredAppSnapshot(
+            theme = current.theme.name,
+            permission = current.permission.name,
+            projects = current.projects,
+            project = current.project,
+            threads = current.threads.map { thread ->
+                StoredThread(thread.id, thread.project, thread.title, thread.updated, threadMessages[thread.id].orEmpty())
+            },
+            activeThreadId = current.threadId,
+            profiles = current.profiles,
+            hiddenPresetNames = hiddenPresetNames,
+            activeProfileName = current.profile?.name.orEmpty(),
+            plugins = current.plugins
+        )
+        try {
+            storage.saveSnapshot(snapshot)
+        } catch (_: Exception) {
+            mutableState.update { it.copy(notice = "Could not save local session metadata.") }
+        }
+    }
+
+    private fun applySnapshot(snapshot: StoredAppSnapshot) {
+        threadMessages = snapshot.threads.associate { it.id to it.messages }.toMutableMap()
+        hiddenPresetNames = snapshot.hiddenPresetNames
+        val profiles = (ProviderProfile.presets.filterNot { it.name in hiddenPresetNames } + snapshot.profiles)
+            .associateBy { it.name }.values.toList()
+        val activeProfile = profiles.firstOrNull { it.name == snapshot.activeProfileName }
+        val threads = snapshot.threads.map { ThreadItem(it.id, it.project, it.title, it.updated) }
+        val activeThread = threads.firstOrNull { it.id == snapshot.activeThreadId }
+        mutableState.update { current ->
+            current.copy(
+                theme = enumOrDefault(snapshot.theme, Theme.SYSTEM),
+                permission = enumOrDefault(snapshot.permission, Permission.CONFIRM),
+                projects = snapshot.projects,
+                project = snapshot.project,
+                threads = threads,
+                threadId = activeThread?.id.orEmpty(),
+                messages = activeThread?.let { threadMessages[it.id].orEmpty() }.orEmpty(),
+                profiles = profiles,
+                profile = activeProfile,
+                plugins = snapshot.plugins,
+                notice = if (activeProfile == null) "Saved sessions loaded. Select a provider to send a request." else "Saved sessions and provider profiles loaded."
             )
         }
     }
 
-    private fun saveProfile(profile: ProviderProfile) {
-        mutableState.update { state ->
-            val safeProfile = profile.copy(name = profile.name.trim())
-            val updated = state.profiles.filterNot { it.name == safeProfile.name } + safeProfile
-            state.copy(
-                profiles = updated,
-                profile = safeProfile,
-                models = emptyList(),
-                notice = "Provider profile kept for this session only. Credentials were discarded; requests remain disabled."
-            )
-        }
-    }
+    private inline fun <reified T : Enum<T>> enumOrDefault(value: String, fallback: T): T =
+        try { enumValueOf<T>(value) } catch (_: IllegalArgumentException) { fallback }
 
     private fun unavailable(message: String) {
         mutableState.update { it.copy(notice = message) }
     }
+
+    private fun safeMessage(error: Throwable, fallback: String): String =
+        (error.message?.takeIf { it.isNotBlank() } ?: fallback).take(240)
 }

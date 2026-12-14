@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.codex.core.Message
 import dev.codex.integrations.PluginConfig
+import dev.codex.providers.Auth
 import dev.codex.providers.ProviderProfile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -177,6 +178,8 @@ internal fun mergeProviderSecret(
     enteredHeaders: String
 ): ProviderSecret {
     val apiKey = when {
+        profile.auth == Auth.NONE -> ""
+        enteredKey.trim() == "{}" -> ""
         enteredKey.isNotBlank() -> enteredKey.trim()
         existing?.baseUrl == profile.baseUrl -> existing.apiKey
         else -> ""
@@ -187,7 +190,6 @@ internal fun mergeProviderSecret(
         enteredHeaders.isBlank() -> emptyMap()
         else -> parseCustomHeaders(enteredHeaders)
     }
-    require(profile.auth.name != "NONE" || apiKey.isEmpty()) { "Clear the API key when authentication is set to NONE." }
     return ProviderSecret(profile.name, profile.baseUrl, apiKey, headers)
 }
 

@@ -89,7 +89,6 @@ import kotlinx.serialization.json.*
                     Label(if (server.transportType == McpTransport.STDIO) "Bundled process" else server.url)
                 }
                 if (server.transportType != McpTransport.STDIO) {
-                    Field("Custom headers (JSON object)", "", lines = 3) { }
                     Credential("headers:" + server.id, "Custom headers JSON (optional)", send)
                 }
                 Credential("mcp:" + server.id, "Bearer token (optional)", send)

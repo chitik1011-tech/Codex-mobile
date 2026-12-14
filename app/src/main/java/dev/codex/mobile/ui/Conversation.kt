@@ -38,7 +38,16 @@ import androidx.compose.foundation.shape.CircleShape
 internal val permissions = listOf("Read only", "Ask first", "Workspace")
 
 @Composable internal fun Conversation(s: UiState, send: Dispatch, nav: (Pane) -> Unit) {
-    var draft by rememberSaveable(s.threadId) { mutableStateOf("") }
+    var draft by rememberSaveable(s.project, s.threadId) { mutableStateOf("") }
+    var submitted by remember(s.project, s.threadId) { mutableStateOf<String?>(null) }
+    // A rejected action (for example an unsaved editor tab) must leave the draft intact.
+    LaunchedEffect(s.messages) {
+        val prompt = submitted ?: return@LaunchedEffect
+        if (s.messages.lastOrNull { it.role == "user" }?.text == prompt && draft.trim() == prompt) {
+            draft = ""
+            submitted = null
+        }
+    }
     val active = s.profile
     var add by remember { mutableStateOf(false) }
     var workers by remember { mutableStateOf(false) }
@@ -75,7 +84,7 @@ internal val permissions = listOf("Read only", "Ask first", "Workspace")
                 Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                     if (s.planOnly) Option("Plan mode", icon = Icons.Outlined.Close) { send(Action.Plan(false)) }
                     if (s.imageAttached) Option("Attached image", icon = Icons.Outlined.Close) { send(Action.RemoveImage) }
-                    BasicTextField(draft, { draft = it }, Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    BasicTextField(draft, { draft = it; submitted = null }, Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                         maxLines = if (tiny) 1 else 5, textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.primary), cursorBrush = SolidColor(palette.primary),
                         decorationBox = { field -> Box {
                             if (draft.isEmpty()) Text(if (empty) "Ask Codex to do anything" else "Ask for follow-up changes", color = palette.secondary, maxLines = 1)
@@ -115,9 +124,13 @@ internal val permissions = listOf("Read only", "Ask first", "Workspace")
                         }
                         if (s.busy) Glyph(Icons.Outlined.StopCircle, "Stop agent") { send(Action.Stop) }
                         FilledIconButton({
-                            if (active == null || active.model.isBlank()) nav(Pane.SETTINGS) else { send(Action.Send(draft.trim())); draft = "" }
-                        }, enabled = draft.isNotBlank(), modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Outlined.ArrowUpward, if (s.busy) "Queue" else "Send", Modifier.size(20.dp))
+                            if (active == null || active.model.isBlank()) nav(Pane.SETTINGS) else {
+                                val prompt = draft.trim()
+                                submitted = prompt
+                                send(Action.Send(prompt))
+                            }
+                        }, enabled = !s.busy && draft.isNotBlank(), modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Outlined.ArrowUpward, "Send", Modifier.size(20.dp))
                         }
                     }
                 }
@@ -133,7 +146,6 @@ internal val permissions = listOf("Read only", "Ask first", "Workspace")
                     }
                 }
                 if (s.tokens > 0) Label(s.tokens.toString() + " tokens · " + s.inputTokens + " input")
-                if (s.queued > 0) Label(" · " + s.queued + " queued")
             }
             if (empty && !tiny) {
                 Label("Codex Mobile · Independent client", Modifier.align(Alignment.CenterHorizontally).padding(10.dp))

@@ -8,7 +8,11 @@ import androidx.activity.viewModels
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import dev.codex.core.AgentEvent
+import dev.codex.core.AgentPolicy
+import dev.codex.core.AgentRuntime
 import dev.codex.core.Message
+import dev.codex.core.Risk
 import dev.codex.mobile.ui.Action
 import dev.codex.mobile.ui.CodexApp
 import dev.codex.mobile.ui.Permission
@@ -18,6 +22,8 @@ import dev.codex.mobile.ui.UiState
 import dev.codex.providers.Auth
 import dev.codex.providers.ProviderEngine
 import dev.codex.providers.ProviderProfile
+import dev.codex.workspace.Workspace
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -51,7 +57,7 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
     private val mutableState = MutableStateFlow(
         UiState(
             profiles = ProviderProfile.presets,
-            notice = "Independent client. Provider credentials and session history are stored on this device; tool execution is not connected."
+            notice = "Independent client. Projects use app-private storage. SAF folder import, GitHub, and MCP are not connected."
         )
     )
     val state = mutableState.asStateFlow()
@@ -61,6 +67,8 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
     private var threadMessages: MutableMap<String, List<Message>> = mutableMapOf()
     private var hiddenPresetNames: List<String> = emptyList()
     private var requestJob: Job? = null
+    private var activeWorkspace: Workspace? = null
+    private var pendingApproval: CompletableDeferred<Boolean>? = null
 
     init {
         viewModelScope.launch {
@@ -93,7 +101,7 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
                 mutableState.update { it.copy(busy = false, status = "Cancelled", notice = "The provider request was cancelled.") }
             }
             Action.Retry -> retryLast()
-            is Action.Approve -> mutableState.update { it.copy(approval = null, notice = "No tool action was awaiting approval.") }
+            is Action.Approve -> { pendingApproval?.takeIf { !it.isCompleted }?.complete(action.allow); pendingApproval = null; mutableState.update { it.copy(approval = null, notice = if (action.allow) "Approved once." else "Denied.") } }
             Action.PickImage -> unavailable("Image input is not connected.")
             Action.RemoveImage -> mutableState.update { it.copy(imageAttached = false) }
             is Action.SaveProfile -> saveProfile(action.profile, action.key, action.headers)
@@ -103,10 +111,10 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
             Action.LoadModels -> fetchModels()
             Action.ImportFolder -> unavailable("Folder access through Android's Storage Access Framework is not connected.")
             Action.ExportFile -> unavailable("File export is not connected; no file was written.")
-            Action.Refresh -> unavailable("Project files and diffs are not connected.")
-            is Action.Open -> unavailable("Project file access is not connected.")
-            is Action.Edit -> unavailable("No project file was edited.")
-            is Action.Save -> unavailable("No project file was written.")
+            Action.Refresh -> refreshWorkspace()
+            is Action.Open -> openFile(action.path)
+            is Action.Edit -> editFile(action.path, action.text)
+            is Action.Save -> saveFile(action.path)
             is Action.Close -> mutableState.update { current ->
                 current.copy(
                     tabs = current.tabs.filterNot { it.path == action.path },
@@ -114,7 +122,7 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             is Action.Restore -> unavailable("Checkpoint storage is not connected.")
-            is Action.Run -> unavailable("No command was executed. The Android terminal integration is not connected.")
+            is Action.Run -> runCommand(action.command)
             is Action.Configure -> {
                 mutableState.update { it.copy(plugins = action.config, notice = "Plugin settings apply to this device; plugin execution is not connected.") }
                 persist()

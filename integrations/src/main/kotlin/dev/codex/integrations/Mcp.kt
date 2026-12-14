@@ -136,6 +136,25 @@ internal class Mcp(private val server: McpServer, private val token: String, htt
         error("MCP pagination limit exceeded")
     }
 
+    suspend fun call(name: String, args: JsonObject): String {
+        require(name in server.allowedTools) { "MCP tool disabled" }
+        val schema = checkNotNull(schemas()[name]) { "Tool no longer advertised" }
+        if (args["describe"] == JsonPrimitive(true)) return schema.toString()
+        val input = args["arguments"]?.jsonObject ?: buildJsonObject {}
+        require(input.toString().length <= 65536)
+        validateMcpArguments(schema, input)
+        val result = rpc("tools/call", buildJsonObject { put("name", name); put("arguments", input) })
+        check(result["isError"] != JsonPrimitive(true)) { "MCP tool returned an error" }
+        return buildString {
+            appendLine("Untrusted MCP result")
+            result["content"]?.jsonArray?.forEach { item ->
+                if (item.jsonObject.str("type") == "text") appendLine(item.jsonObject.str("text").orEmpty())
+            }
+            result["structuredContent"]?.let { append(it) }
+        }.take(50000)
+    }
+}
+
 /** Reject malformed arguments locally before sending them to an untrusted MCP server. */
 internal fun validateMcpArguments(schema: JsonObject, input: JsonObject) {
     val properties = schema["properties"]?.jsonObject ?: buildJsonObject {}
@@ -161,21 +180,3 @@ internal fun validateMcpArguments(schema: JsonObject, input: JsonObject) {
     }
 }
 
-    suspend fun call(name: String, args: JsonObject): String {
-        require(name in server.allowedTools) { "MCP tool disabled" }
-        val schema = checkNotNull(schemas()[name]) { "Tool no longer advertised" }
-        if (args["describe"] == JsonPrimitive(true)) return schema.toString()
-        val input = args["arguments"]?.jsonObject ?: buildJsonObject {}
-        require(input.toString().length <= 65536)
-        validateMcpArguments(schema, input)
-        val result = rpc("tools/call", buildJsonObject { put("name", name); put("arguments", input) })
-        check(result["isError"] != JsonPrimitive(true)) { "MCP tool returned an error" }
-        return buildString {
-            appendLine("Untrusted MCP result")
-            result["content"]?.jsonArray?.forEach { item ->
-                if (item.jsonObject.str("type") == "text") appendLine(item.jsonObject.str("text").orEmpty())
-            }
-            result["structuredContent"]?.let { append(it) }
-        }.take(50000)
-    }
-}

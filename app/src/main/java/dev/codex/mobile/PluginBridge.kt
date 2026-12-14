@@ -68,7 +68,8 @@ internal class PluginBridge(
                 }) }
             }
             is Action.Secret -> {
-                require(action.token.length <= 16384 && action.token.all { it.code in 33..126 }) { "Invalid token format" }
+                val minCode = if (action.id.startsWith("headers:")) 32 else 33
+        require(action.token.length <= 16384 && action.token.all { it.code in minCode..126 }) { "Invalid credential format" }
                 storage.storeSecret(scope(config, action.id), action.token)
                 state.update { it.copy(notice = if (action.token.isEmpty()) "Credential cleared" else "Credential saved in Android Keystore") }
             }

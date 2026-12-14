@@ -89,7 +89,7 @@ import kotlinx.serialization.json.*
                     Label(if (server.transportType == McpTransport.STDIO) "Bundled process" else server.url)
                 }
                 if (server.transportType != McpTransport.STDIO) {
-                    Credential("headers:" + server.id, "Custom headers JSON (optional)", send)
+                    Credential("headers:" + server.id, "Custom headers JSON (optional)", send, secret = false, lines = 4)
                 }
                 Credential("mcp:" + server.id, "Bearer token (optional)", send)
                 Row {
@@ -119,10 +119,10 @@ import kotlinx.serialization.json.*
     }
 }
 
-@Composable private fun Credential(id: String, hint: String, send: Dispatch) {
+@Composable private fun Credential(id: String, hint: String, send: Dispatch, secret: Boolean = true, lines: Int = 1) {
     var token by remember(id, hint) { mutableStateOf("") }
     var clear by remember { mutableStateOf(false) }
-    Field(hint, token, secret = true) { token = it }
+    Field(hint, token, secret = secret, lines = lines) { token = it }
     Row {
         TextButton({ send(Action.Secret(id, token.trim())); token = "" }, enabled = token.isNotBlank()) { Text("Save token") }
         TextButton({ clear = true }) { Text("Clear") }

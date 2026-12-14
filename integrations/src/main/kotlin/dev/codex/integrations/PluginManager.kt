@@ -82,6 +82,8 @@ class PluginManager(
     private val mcpTokens: Map<String, String> = emptyMap(),
     private val searchToken: String = ""
 ) {
+    suspend fun status(): GitStatus? = if (config.githubEnabled && config.gitEnabled) Repository(root, GitHub("")).status() else null
+
     suspend fun discover(id: String): List<String> {
         val server = config.servers.single { it.id == id }
         return Mcp(server, mcpTokens[id].orEmpty()).connect { schemas().keys.toList() }
@@ -105,6 +107,10 @@ class PluginManager(
                 fun git(name: String, risk: Risk, description: String, vararg fields: String) =
                     tool(name, risk, "$description Use repo owner/name and branch.", schema("repo", "branch", *fields)) { repo.run(name, it) }
                 add(git("git_clone", Risk.DESTRUCTIVE, "Clone a GitHub branch into the empty project."))
+                add(tool("git_status", Risk.READ, "List changed workspace paths and pending GitHub commits.", schema()) {
+                    repo.status()?.toString()?.take(50000) ?: "No GitHub checkout"
+                })
+                add(git("git_switch", Risk.DESTRUCTIVE, "Switch to another remote branch in a clean checkout."))
                 add(git("git_fetch", Risk.NETWORK, "Fetch remote revision and list changed paths."))
                 add(git("git_pull", Risk.DESTRUCTIVE, "Update workspace. Resolve conflicts via resolutions mapping paths to ours or theirs.", "resolutions?"))
                 if (config.githubWrite && githubToken.isNotBlank()) {

@@ -12,6 +12,8 @@ import java.nio.file.StandardCopyOption.*
 import java.security.MessageDigest
 import java.util.Base64
 
+data class GitStatus(val repo: String, val branch: String, val head: String, val pending: Boolean, val changed: Map<String, String>)
+
 @Serializable
 internal data class Revision(
     val repo: String,
@@ -48,6 +50,26 @@ internal class Repository(private val root: File, private val github: GitHub) {
             temporary.writeText(Json.encodeToString(state))
             Files.move(temporary.toPath(), file.toPath(), REPLACE_EXISTING, ATOMIC_MOVE)
         } finally { temporary.delete() }
+    }
+
+    suspend fun status(): GitStatus? = withContext(Dispatchers.IO) {
+        mutation.withLock {
+            if (!index.isFile || Files.isSymbolicLink(metadata.toPath())) return@withLock null
+            val old = Json.decodeFromString<Revision>(index.readText())
+            val changes = linkedMapOf<String, String>()
+            for ((path, sha) in old.paths) {
+                ensureActive()
+                val actual = local(path)
+                if (actual != sha) changes[path] = if (actual == null) "D" else "M"
+            }
+            for (file in root.walkTopDown().onEnter { it.name != ".git" && !Files.isSymbolicLink(it.toPath()) }.take(10000)) {
+                if (file.isFile && !Files.isSymbolicLink(file.toPath())) {
+                    val path = file.relativeTo(root).invariantSeparatorsPath
+                    if (path !in old.paths) changes[path] = "?"
+                }
+            }
+            GitStatus(old.repo, old.branch, old.head, old.head != old.pushed, changes)
+        }
     }
 
     private suspend fun remote(repo: String, branch: String): Revision {
@@ -177,6 +199,13 @@ internal class Repository(private val root: File, private val github: GitHub) {
             }
             check(index.isFile) { "Use git_clone in an empty project first" }
             val old = Json.decodeFromString<Revision>(index.readText())
+            if (tool == "git_switch") {
+                require(old.repo == repo && old.head == old.pushed) { "Push pending commits before switching branches" }
+                require(old.paths.all { (path, sha) -> local(path) == sha }) { "Commit local changes before switching branches" }
+                val next = remote(repo, branch)
+                checkout(old, next, buildJsonObject {})
+                return@withLock "Switched to $branch at "+next.head
+            }
             require(old.repo == repo && old.branch == branch) { "Wrong repository or branch for this project" }
             when (tool) {
                 "git_fetch", "git_pull" -> {

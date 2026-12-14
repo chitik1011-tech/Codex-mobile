@@ -311,7 +311,7 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
     private fun applySnapshot(snapshot: StoredAppSnapshot) {
         threadMessages = snapshot.threads.associate { it.id to it.messages }.toMutableMap()
         hiddenPresetNames = snapshot.hiddenPresetNames
-        val profiles = (ProviderProfile.presets.filterNot { it.name in hiddenPresetNames } + snapshot.profiles)
+        val profiles = (ProviderProfile.presets.filterNot { it.name in hiddenPresetNames } + snapshot.profiles.filterNot { it.name in hiddenPresetNames })
             .associateBy { it.name }.values.toList()
         val activeProfile = profiles.firstOrNull { it.name == snapshot.activeProfileName }
         val threads = snapshot.threads.map { ThreadItem(it.id, it.project, it.title, it.updated) }

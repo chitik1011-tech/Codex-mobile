@@ -73,7 +73,17 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             try {
-                applySnapshot(storage.loadSnapshot())
+                val snapshot = storage.loadSnapshot()
+                applySnapshot(snapshot)
+                snapshot.project.takeIf { it.isNotBlank() }?.let { projectName ->
+                    try {
+                        val workspace = Workspace(ProjectWorkspacePaths.root(getApplication<Application>().filesDir, projectName))
+                        activeWorkspace = workspace
+                        mutableState.update { it.copy(files = workspace.files(), cwd = ".") }
+                    } catch (_: Exception) {
+                        mutableState.update { it.copy(notice = "Saved project could not be reopened. Select the project again to retry.") }
+                    }
+                }
             } catch (_: Exception) {
                 mutableState.update { it.copy(notice = "Could not load saved settings. Existing data was left untouched.") }
             } finally {

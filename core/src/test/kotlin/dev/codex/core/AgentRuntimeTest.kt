@@ -1,5 +1,9 @@
 package dev.codex.core
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
@@ -69,8 +73,14 @@ class AgentRuntimeTest {
             }
         }
 
-        expectFailure<kotlinx.coroutines.CancellationException> { AgentRuntime(model, listOf(tool)).run("go") }
-        assertEquals(0, tool.calls)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val task = scope.async { AgentRuntime(model, listOf(tool)).run("go") }
+            expectFailure<kotlinx.coroutines.CancellationException> { task.await() }
+            assertEquals(0, tool.calls)
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test fun unavailableToolProducesResultForModel() = runBlocking {

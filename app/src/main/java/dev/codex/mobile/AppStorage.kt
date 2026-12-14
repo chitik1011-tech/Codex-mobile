@@ -276,6 +276,6 @@ private fun keystoreKey(): SecretKey {
 }
 
 private fun aad(): ByteArray =
-    ("codex-mobile:" + BuildConfig.APPLICATION_ID + ":provider-secrets:v1").toByteArray(Charsets.UTF_8)
+    "codex-mobile:provider-secrets:v1".toByteArray(Charsets.UTF_8)
 
 private const val KEY_ALIAS = "codex-mobile-provider-secrets-v1"

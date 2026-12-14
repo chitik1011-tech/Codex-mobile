@@ -31,7 +31,7 @@ data class PluginConfig(
     fun export(): String = Json.encodeToString(this)
 
     companion object {
-        fun import(raw: String): PluginConfig {
+        fun importConfig(raw: String): PluginConfig {
             require(raw.length <= 131072)
             val parsed = Json.decodeFromJsonElement<PluginConfig>(parse(raw))
             // Imported tools require explicit local opt-in before use.

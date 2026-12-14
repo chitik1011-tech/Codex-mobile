@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -142,6 +143,18 @@ internal class AppStorage(context: Context) {
         updated
     }
 
+    suspend fun clearProviderKey(profileName: String): StoredAppSnapshot = mutex.withLock {
+        val prefs = store.data.first()
+        val snapshot = decodeSnapshot(prefs[SNAPSHOT])
+        val secrets = decryptSecrets(prefs[ENCRYPTED_SECRETS])
+            .mapNotNull { secret -> if (secret.profileName == profileName) clearApiKey(secret) else secret }
+        store.edit { preferences ->
+            if (secrets.isEmpty()) preferences.remove(ENCRYPTED_SECRETS)
+            else preferences[ENCRYPTED_SECRETS] = encryptSecrets(secrets)
+        }
+        snapshot
+    }
+
     suspend fun credentials(profileName: String, baseUrl: String): ProviderSecret? = mutex.withLock {
         val encrypted = store.data.first()[ENCRYPTED_SECRETS] ?: return null
         decryptSecrets(encrypted).firstOrNull { it.profileName == profileName && it.baseUrl == baseUrl }
@@ -171,6 +184,9 @@ internal class AppStorage(context: Context) {
     )
 }
 
+internal fun clearApiKey(secret: ProviderSecret): ProviderSecret? =
+    secret.copy(apiKey = "").takeIf { it.headers.isNotEmpty() }
+
 internal fun mergeProviderSecret(
     existing: ProviderSecret?,
     profile: ProviderProfile,
@@ -179,7 +195,6 @@ internal fun mergeProviderSecret(
 ): ProviderSecret {
     val apiKey = when {
         profile.auth == Auth.NONE -> ""
-        enteredKey.trim() == "{}" -> ""
         enteredKey.isNotBlank() -> enteredKey.trim()
         existing?.baseUrl == profile.baseUrl -> existing.apiKey
         else -> ""

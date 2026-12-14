@@ -39,6 +39,28 @@ class IntegrationTest {
         assertEquals("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", blobHash(byteArrayOf()))
     }
 
+    @Test fun mcpArgumentsFollowAdvertisedSchema() {
+        val schema = buildJsonObject {
+            put("type", "object")
+            put("additionalProperties", false)
+            putJsonObject("properties") {
+                putJsonObject("limit") { put("type", "integer") }
+                putJsonObject("query") { put("type", "string") }
+            }
+            putJsonArray("required") { add("query") }
+        }
+        validateMcpArguments(schema, buildJsonObject { put("query", "docs"); put("limit", 3) })
+        assertThrows(IllegalArgumentException::class.java) {
+            validateMcpArguments(schema, buildJsonObject { put("query", "docs"); put("limit", "3") })
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            validateMcpArguments(schema, buildJsonObject { put("query", "docs"); put("admin", true) })
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            validateMcpArguments(schema, buildJsonObject {})
+        }
+    }
+
     @Test fun mcpSessionAndSse() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(json("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}}}}""")

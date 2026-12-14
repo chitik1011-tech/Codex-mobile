@@ -33,7 +33,13 @@ import androidx.compose.ui.unit.sp
     val dark = palette.surface.red < .5f
     var restore by remember { mutableStateOf<String?>(null) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp)) {
-        item { Heading("Changes", Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Heading("Changes", Modifier.weight(1f))
+                Glyph(Icons.Outlined.Refresh, "Refresh changes") { send(Action.Refresh) }
+                Glyph(Icons.Outlined.CheckCircleOutline, "Accept current changes") { send(Action.Checkpoint) }
+            }
+        }
         if (s.diff.isBlank()) item { Label("No changes to show", Modifier.padding(12.dp)) }
         else items(lines) { line ->
             val tone = when {
@@ -62,7 +68,11 @@ import androidx.compose.ui.unit.sp
     LaunchedEffect(s.terminal.size) { if (s.terminal.isNotEmpty()) list.scrollToItem(s.terminal.lastIndex) }
     fun run() { if (command.isNotBlank()) { send(Action.Run(command)); command = "" } }
     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Label(s.project + " / " + s.cwd)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Label(s.project + " / " + s.cwd, Modifier.weight(1f))
+            Glyph(Icons.Outlined.Refresh, "Refresh terminal") { send(Action.Refresh) }
+        }
+        Label("Restricted commands only. Run help for the allowlist.")
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(s.terminal) { output -> SelectionContainer { Text(output, style = mono) } }
         }

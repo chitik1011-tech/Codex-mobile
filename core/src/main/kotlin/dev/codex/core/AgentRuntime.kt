@@ -37,6 +37,7 @@ class AgentRuntime(
                 require(streamedChars <= policy.maxAssistantCharsPerTurn) { "Assistant output limit reached" }
                 onEvent(AgentEvent.Text(delta))
             }
+            currentCoroutineContext().ensureActive()
             messages += reply.message
             if (reply.message.calls.isEmpty()) {
                 onEvent(AgentEvent.Completed(turn + 1, toolCount))

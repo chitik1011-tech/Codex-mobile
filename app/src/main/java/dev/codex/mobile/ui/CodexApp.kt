@@ -14,6 +14,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,7 +37,6 @@ internal enum class Pane(val title: String, val icon: ImageVector) {
     var pane by rememberSaveable { mutableStateOf(Pane.CHAT) }
     var sidebarExpanded by rememberSaveable { mutableStateOf(true) }
     val snackbar = remember { SnackbarHostState() }
-    val holder = rememberSaveableStateHolder()
     val navigate: (Pane) -> Unit = { target -> pane = target; if (drawer.isOpen) scope.launch { drawer.close() } }
 
     LaunchedEffect(state.notice) {
@@ -102,11 +102,12 @@ internal enum class Pane(val title: String, val icon: ImageVector) {
     sidebarExpanded: Boolean,
     toggleSidebar: () -> Unit
 ) {
+    val holder = rememberSaveableStateHolder()
     Row(Modifier.fillMaxSize()) {
         if (split || pane == Pane.CHAT) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                TopBar(state, pane, toggleSidebar, navigate, Modifier.fillMaxWidth())
-                holderContent(state, dispatch, pane, navigate)
+                TopBar(state, Pane.CHAT, toggleSidebar, navigate, Modifier.fillMaxWidth())
+                holder.SaveableStateProvider("chat") { Conversation(state, dispatch, navigate) }
             }
         }
         if (split) VerticalDivider(color = palette.outlineVariant)
@@ -121,7 +122,7 @@ internal enum class Pane(val title: String, val icon: ImageVector) {
                     }
                     HorizontalDivider(color = palette.outlineVariant)
                 }
-                holderContent(state, dispatch, pane, navigate)
+                holder.SaveableStateProvider(pane.name) { holderContent(state, dispatch, pane, navigate) }
             }
         }
     }
@@ -150,9 +151,8 @@ internal enum class Pane(val title: String, val icon: ImageVector) {
         Text(title, Modifier.weight(1f).padding(horizontal = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleMedium)
         if (pane == Pane.CHAT) {
-            if (state.git != null) {
-                Label("+" + state.git.changed.values.count { it == "?" || it == "M" } + "  -" + state.git.changed.values.count { it == "D" }, Modifier.padding(horizontal = 6.dp))
-            }
+            state.git?.let { Label("${it.changed.size} files", Modifier.padding(horizontal = 6.dp)) }
+            Glyph(Pane.FILES.icon, "Files", onClick = { navigate(Pane.FILES) })
             Glyph(Pane.REVIEW.icon, "Review", onClick = { navigate(Pane.REVIEW) })
             Glyph(Pane.TERMINAL.icon, "Terminal", onClick = { navigate(Pane.TERMINAL) })
         } else {
@@ -229,22 +229,4 @@ internal enum class Pane(val title: String, val icon: ImageVector) {
 private fun relativeAge(updated: Long): String {
     val minutes = ((System.currentTimeMillis() - updated) / 60000).coerceAtLeast(0)
     return when { minutes < 1 -> "now"; minutes < 60 -> minutes.toString() + "m"; minutes < 1440 -> (minutes / 60).toString() + "h"; else -> (minutes / 1440).toString() + "d" }
-}
-
-@Composable internal fun Tasks(s: UiState) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Heading(if (s.busy) "Working" else "Activity"); Label(s.status.ifBlank { "Ready" }) }
-                if (s.tokens > 0) Label(s.tokens.toString() + " tokens")
-            }
-        }
-        item { Heading("Plan") }
-        if (s.plan.isEmpty()) item { Label("No plan steps yet") } else items(s.plan) { step -> Option(step, icon = Icons.Outlined.CheckCircleOutline) {} }
-        item { Heading("Subagents") }
-        if (s.agents.isEmpty()) item { Label("No subagents running") } else items(s.agents) { agent -> Code(agent) }
-        item { Heading("Tool activity") }
-        val toolMessages = s.messages.filter { it.calls.isNotEmpty() || it.role == "tool" }
-        if (toolMessages.isEmpty()) item { Label("No tool calls yet") } else items(toolMessages) { message -> ChatMessage(message) }
-    }
 }

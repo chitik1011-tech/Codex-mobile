@@ -5,7 +5,7 @@
 ## Подтверждено по исходникам
 
 - Gradle Kotlin DSL, Android Gradle Plugin, Kotlin, Compose и модули `app`, `core`, `providers`, `integrations`, `workspace` настроены.
-- GitHub Actions workflow содержит проверки архитектуры, unit-test задачи, Android lint, debug APK artifact и условную публикацию подписанного APK при теге `v*`.
+- GitHub Actions workflow размещён в `.github/workflows/android.yml` и содержит проверки архитектуры, unit-test задачи, Android lint, debug APK artifact и условную публикацию подписанного APK при теге `v*`. Задача unit tests приложения указана как `:app:testDebugUnitTest`, JVM-модули тестируются явно.
 - Добавлена отмена устаревших запусков CI для той же ветки/тега.
 
 ## Не проверено / не готово

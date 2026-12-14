@@ -3,7 +3,6 @@ package dev.codex.mobile
 import dev.codex.providers.Auth
 import dev.codex.providers.ProviderProfile
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class ProviderSecretPolicyTest {
@@ -41,9 +40,15 @@ class ProviderSecretPolicyTest {
     }
 
     @Test
-    fun noAuthenticationProfileRejectsAnApiKey() {
-        assertThrows(IllegalArgumentException::class.java) {
-            mergeProviderSecret(null, profile.copy(auth = Auth.NONE), "secret", "")
-        }
+    fun noAuthenticationProfileDoesNotRetainAnApiKey() {
+        val noAuth = mergeProviderSecret(null, profile.copy(auth = Auth.NONE), "secret", "")
+        assertEquals("", noAuth.apiKey)
+    }
+
+    @Test
+    fun explicitClearMarkerRemovesAnExistingApiKey() {
+        val existing = ProviderSecret(profile.name, profile.baseUrl, "secret")
+        val cleared = mergeProviderSecret(existing, profile, "{}", "")
+        assertEquals("", cleared.apiKey)
     }
 }

@@ -118,6 +118,27 @@ class ProviderTest {
         assertEquals(2, requestCount)
     }
 
+    @Test fun customAuthenticationHeaderIsConfigurableAndValidated() = server {
+        enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}"""))
+        val selected = profile().copy(
+            auth = Auth.CUSTOM_HEADER,
+            authHeaderName = "X-Api-Key",
+            authPrefix = "Token "
+        )
+        val reply = ProviderEngine(selected, "secret-value").complete(prompt, tools) {}
+        assertEquals("ok", reply.message.text)
+        val request = takeRequest()
+        assertEquals("Token secret-value", request.getHeader("X-Api-Key"))
+        assertNull(request.getHeader("Authorization"))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            selected.copy(authHeaderName = "Bad Header").validate()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            selected.copy(authHeaderName = "Host").validate()
+        }
+    }
+
     @Test fun blocksPlaintextAndUrlCredentials() {
         for (bad in listOf("http://example.org", "https://user:pass@example.org", "https://example.org/?key=a")) {
             assertThrows(IllegalArgumentException::class.java) { ProviderProfile("test", bad, "id").validate() }

@@ -89,6 +89,9 @@ import dev.codex.providers.ProviderProfile
     if (saved != null && saved.baseUrl == p.baseUrl) Label("Leave credentials blank to keep stored values. Enter {} to clear custom headers.")
     else Label("Enter credentials only for a URL you trust. Use HTTPS or device loopback.")
     Field("API key", key, secret = true) { key = it }
+    if (saved != null) {
+        TextButton({ send(Action.ClearProviderKey(p.name)); key = "" }) { Text("Clear saved API key") }
+    }
     Field("Custom headers (JSON object)", headers, secret = true) { headers = it }
     Field("Model ID", p.model) { p = p.copy(model = it) }
     if (s.models.isNotEmpty() && p.baseUrl == s.profile?.baseUrl) {

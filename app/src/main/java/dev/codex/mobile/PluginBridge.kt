@@ -31,7 +31,8 @@ internal class PluginBridge(
         val github = if (p.githubEnabled) storage.secret(scope(p, "github")) else ""
         val search = if (p.searchUrl.isBlank()) "" else storage.secret(scope(p, "search"))
         val tokens = p.servers.filter { it.enabled }.associate { it.id to storage.secret(scope(p, "mcp:" + it.id)) }
-        return PluginManager(root, p, github, tokens, search)
+        val custom = p.servers.filter { it.enabled }.associate { it.id to storage.secret(scope(p, "headers:" + it.id)) }
+        return PluginManager(root, p, github, tokens, search, custom, nativeDir)
     }
 
     suspend fun tools(root: File): List<Tool> = withContext(Dispatchers.IO) { manager(root, state.value.plugins).tools() }

@@ -35,7 +35,8 @@ data class PluginConfig(
             require(raw.length <= 131072)
             val parsed = Json.decodeFromJsonElement<PluginConfig>(parse(raw))
             // Imported tools require explicit local opt-in before use.
-            return parsed.copy(githubWrite = false, httpEnabled = false, servers = parsed.servers.map { it.copy(enabled = false) })
+            return parsed.copy(githubWrite = false, httpEnabled = false, searchUrl = "",
+                servers = parsed.servers.map { it.copy(enabled = false, allowedTools = emptyList()) })
         }
     }
 }
@@ -80,20 +81,25 @@ class PluginManager(
     private val config: PluginConfig,
     private val githubToken: String = "",
     private val mcpTokens: Map<String, String> = emptyMap(),
-    private val searchToken: String = ""
+    private val searchToken: String = "",
+    private val mcpHeaders: Map<String, String> = emptyMap(),
+    private val nativeDir: String = ""
 ) {
+    private fun client(server: McpServer) = Mcp(server, mcpTokens[server.id].orEmpty(),
+        headers = mcpHeaders[server.id].orEmpty(), nativeDir = nativeDir, workspace = root)
+
     suspend fun status(): GitStatus? = if (config.githubEnabled && config.gitEnabled) Repository(root, GitHub("")).status() else null
 
     suspend fun discover(id: String): List<String> {
         val server = config.servers.single { it.id == id }
-        return Mcp(server, mcpTokens[id].orEmpty()).connect { schemas().keys.toList() }
+        return client(server).connect { schemas().keys.toList() }
     }
 
     fun tools(): List<Tool> = buildList {
         if (config.githubEnabled) {
             val github = GitHub(githubToken)
             add(tool("github_read", Risk.NETWORK,
-                "GitHub action repos, branches, files, issues, issue, pulls, diff, runs, jobs or artifacts. Provide repo owner/name except for repos. id for issue, diff (PR number) and jobs (run ID).",
+                "GitHub action account, repos, branches, commits, files, issues, issue, pulls, diff, runs, jobs or artifacts. Provide repo owner/name except for repos. id for issue, diff (PR number) and jobs (run ID).",
                 schema("action", "repo?", "branch?", "path?", "id?", "page?"), github::read))
             add(tool("github_artifact", Risk.DESTRUCTIVE, "Download a GitHub Actions artifact as a zip to this project.",
                 schema("repo", "id")) { github.artifact(it, root) })
@@ -137,7 +143,7 @@ class PluginManager(
                 add(tool(mcpName(server.id, name), Risk.DESTRUCTIVE,
                     "Remote MCP ${server.id} tool $name. Set describe=true for input schema. Set arguments object for execution.",
                     schema("describe?", "arguments?")) { args ->
-                    Mcp(server, mcpTokens[server.id].orEmpty()).connect { call(name, args) }
+                    client(server).connect { call(name, args) }
                 })
             }
         }

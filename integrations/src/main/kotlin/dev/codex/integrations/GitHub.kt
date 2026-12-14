@@ -47,7 +47,7 @@ internal fun validRepo(value: String): String {
 }
 
 internal fun validPath(path: String): String {
-    require(path.length in 1..1024 && path.none { it.isISOControl() || it == '\' } &&
+    require(path.length in 1..1024 && path.none { it.isISOControl() || it == '\\' } &&
         path.split('/').none { it.isBlank() || it.lowercase() in listOf(".", "..", ".git") }) { "Invalid path" }
     return path
 }
@@ -130,6 +130,7 @@ internal class GitHub(
             put("name", a.need("name")); put("private", true); put("auto_init", true)
         }))
         val repo = "repos/${a.repo()}"
+        if (action == "put_file") ensurePublishable(a.need("path"))
         val branch = if (action == "create_issue") "" else a.branch()
         val result = when (action) {
             "put_file" -> api("$repo/contents/${validPath(a.need("path"))}", buildJsonObject {

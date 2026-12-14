@@ -61,7 +61,7 @@ internal fun parse(raw: String): JsonElement {
     var escaped = false
     for (ch in raw) {
         if (escaped) escaped = false
-        else if (quoted && ch == '\') escaped = true
+        else if (quoted && ch == '\\') escaped = true
         else if (ch == '"') quoted = !quoted
         else if (!quoted && (ch == '[' || ch == '{')) require(++level <= 48) { "JSON nesting limit" }
         else if (!quoted && (ch == ']' || ch == '}')) level--

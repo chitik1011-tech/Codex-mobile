@@ -60,7 +60,7 @@ class AgentRuntime(
                 }
                 toolCount++
                 if (toolCount > policy.maxTotalToolCalls) error("Task tool-call limit reached")
-                val approved = policy.authorize(tool.spec)
+                val approved = policy.authorize(tool.spec, call.args)
                 if (!approved) {
                     messages += Message(role = "tool", text = "Action denied by permission policy", callId = call.id, name = call.name)
                     onEvent(AgentEvent.ToolFinished(call.id, call.name, false))
@@ -90,7 +90,7 @@ data class AgentPolicy(
     val maxHistoryMessages: Int = 256,
     val maxAssistantCharsPerTurn: Int = 100_000,
     val maxToolOutputChars: Int = 24_000,
-    val authorize: suspend (ToolSpec) -> Boolean = { it.risk == Risk.READ }
+    val authorize: suspend (ToolSpec, kotlinx.serialization.json.JsonObject) -> Boolean = { spec, _ -> spec.risk == Risk.READ }
 ) {
     init {
         require(maxModelTurns in 1..100)

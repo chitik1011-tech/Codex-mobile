@@ -8,7 +8,11 @@ import androidx.activity.viewModels
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import dev.codex.core.AgentEvent
+import dev.codex.core.AgentPolicy
+import dev.codex.core.AgentRuntime
 import dev.codex.core.Message
+import dev.codex.core.Risk
 import dev.codex.mobile.ui.Action
 import dev.codex.mobile.ui.CodexApp
 import dev.codex.mobile.ui.Permission
@@ -18,6 +22,8 @@ import dev.codex.mobile.ui.UiState
 import dev.codex.providers.Auth
 import dev.codex.providers.ProviderEngine
 import dev.codex.providers.ProviderProfile
+import dev.codex.workspace.Workspace
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -51,7 +57,7 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
     private val mutableState = MutableStateFlow(
         UiState(
             profiles = ProviderProfile.presets,
-            notice = "Independent client. Provider credentials and session history are stored on this device; tool execution is not connected."
+            notice = "Independent client. Projects use app-private storage. SAF folder import, GitHub, and MCP are not connected."
         )
     )
     val state = mutableState.asStateFlow()
@@ -61,11 +67,23 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
     private var threadMessages: MutableMap<String, List<Message>> = mutableMapOf()
     private var hiddenPresetNames: List<String> = emptyList()
     private var requestJob: Job? = null
+    private var activeWorkspace: Workspace? = null
+    private var pendingApproval: CompletableDeferred<Boolean>? = null
 
     init {
         viewModelScope.launch {
             try {
-                applySnapshot(storage.loadSnapshot())
+                val snapshot = storage.loadSnapshot()
+                applySnapshot(snapshot)
+                snapshot.project.takeIf { it.isNotBlank() }?.let { projectName ->
+                    try {
+                        val workspace = Workspace(ProjectWorkspacePaths.root(getApplication<Application>().filesDir, projectName))
+                        activeWorkspace = workspace
+                        mutableState.update { it.copy(files = workspace.files(), cwd = ".") }
+                    } catch (_: Exception) {
+                        mutableState.update { it.copy(notice = "Saved project could not be reopened. Select the project again to retry.") }
+                    }
+                }
             } catch (_: Exception) {
                 mutableState.update { it.copy(notice = "Could not load saved settings. Existing data was left untouched.") }
             } finally {
@@ -93,7 +111,7 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
                 mutableState.update { it.copy(busy = false, status = "Cancelled", notice = "The provider request was cancelled.") }
             }
             Action.Retry -> retryLast()
-            is Action.Approve -> mutableState.update { it.copy(approval = null, notice = "No tool action was awaiting approval.") }
+            is Action.Approve -> { pendingApproval?.takeIf { !it.isCompleted }?.complete(action.allow); pendingApproval = null; mutableState.update { it.copy(approval = null, notice = if (action.allow) "Approved once." else "Denied.") } }
             Action.PickImage -> unavailable("Image input is not connected.")
             Action.RemoveImage -> mutableState.update { it.copy(imageAttached = false) }
             is Action.SaveProfile -> saveProfile(action.profile, action.key, action.headers)
@@ -103,10 +121,10 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
             Action.LoadModels -> fetchModels()
             Action.ImportFolder -> unavailable("Folder access through Android's Storage Access Framework is not connected.")
             Action.ExportFile -> unavailable("File export is not connected; no file was written.")
-            Action.Refresh -> unavailable("Project files and diffs are not connected.")
-            is Action.Open -> unavailable("Project file access is not connected.")
-            is Action.Edit -> unavailable("No project file was edited.")
-            is Action.Save -> unavailable("No project file was written.")
+            Action.Refresh -> refreshWorkspace()
+            is Action.Open -> openFile(action.path)
+            is Action.Edit -> editFile(action.path, action.text)
+            is Action.Save -> saveFile(action.path)
             is Action.Close -> mutableState.update { current ->
                 current.copy(
                     tabs = current.tabs.filterNot { it.path == action.path },
@@ -114,7 +132,7 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             is Action.Restore -> unavailable("Checkpoint storage is not connected.")
-            is Action.Run -> unavailable("No command was executed. The Android terminal integration is not connected.")
+            is Action.Run -> runCommand(action.command)
             is Action.Configure -> {
                 mutableState.update { it.copy(plugins = action.config, notice = "Plugin settings apply to this device; plugin execution is not connected.") }
                 persist()
@@ -227,35 +245,59 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun performRequest(threadId: String, profile: ProviderProfile, messages: List<Message>) {
         try {
+            val workspace = activeWorkspace ?: error("Select a project before using the coding agent.")
             val secret = credentialsFor(profile)
-            val reply = ProviderEngine(profile, secret?.apiKey.orEmpty(), secret?.headers.orEmpty())
-                .complete(messages, emptyList()) { delta ->
-                    mutableState.update { current ->
-                        if (current.threadId == threadId) current.copy(stream = current.stream + delta, status = "Receiving response")
-                        else current
+            val model = ProviderEngine(profile, secret?.apiKey.orEmpty(), secret?.headers.orEmpty())
+            val history = messages.dropLast(1)
+            val prompt = messages.lastOrNull()?.takeIf { it.role == "user" }?.text ?: error("Missing user prompt.")
+            val result = AgentRuntime(
+                model = model,
+                tools = workspace.tools(),
+                policy = AgentPolicy(authorize = { spec, args -> authorizeTool(threadId, spec, args.toString()) }),
+                onEvent = { event ->
+                    when (event) {
+                        is AgentEvent.Text -> mutableState.update { s -> if (s.threadId == threadId) s.copy(stream = s.stream + event.delta, status = "Receiving response") else s }
+                        is AgentEvent.ToolStarted -> mutableState.update { s -> if (s.threadId == threadId) s.copy(status = "Running " + event.name) else s }
+                        is AgentEvent.ToolFinished -> mutableState.update { s -> if (s.threadId == threadId) s.copy(status = "Finished " + event.name) else s }
+                        is AgentEvent.Completed -> mutableState.update { s -> if (s.threadId == threadId) s.copy(status = "Completed") else s }
                     }
                 }
-            val updatedMessages = (messages + reply.message).takeLast(32)
+            ).run(prompt, history)
+            val updatedMessages = result.messages.takeLast(64)
             threadMessages[threadId] = updatedMessages
-            updateThreadMessages(threadId, updatedMessages, reply.inputTokens + reply.outputTokens)
+            updateThreadMessages(threadId, updatedMessages, 0)
+            mutableState.update { s -> if (s.threadId == threadId) s.copy(files = workspace.files()) else s }
             persist()
         } catch (e: CancellationException) {
-            mutableState.update { current ->
-                if (current.threadId == threadId) current.copy(status = "Cancelled", notice = "The provider request was cancelled.")
-                else current
-            }
+            pendingApproval?.cancel()
+            pendingApproval = null
+            mutableState.update { s -> if (s.threadId == threadId) s.copy(approval = null, status = "Cancelled", notice = "Agent task cancelled.") else s }
             throw e
         } catch (e: Exception) {
-            mutableState.update { current ->
-                if (current.threadId == threadId) current.copy(notice = safeMessage(e, "Provider request failed. Check URL, credentials, model ID, and connectivity."))
-                else current
-            }
+            mutableState.update { s -> if (s.threadId == threadId) s.copy(approval = null, notice = safeMessage(e, "Agent task failed.")) else s }
         } finally {
-            mutableState.update { current ->
-                if (current.threadId == threadId) current.copy(busy = false, stream = "", status = if (current.status == "Cancelled") "Cancelled" else "")
-                else current.copy(busy = false)
-            }
+            pendingApproval = null
+            mutableState.update { s -> if (s.threadId == threadId) s.copy(busy = false, approval = null, stream = "", status = if (s.status == "Cancelled") "Cancelled" else "") else s.copy(busy = false) }
             requestJob = null
+        }
+    }
+
+    private suspend fun authorizeTool(threadId: String, spec: dev.codex.core.ToolSpec, arguments: String): Boolean {
+        if (spec.risk == Risk.READ) return true
+        if (mutableState.value.permission == Permission.READ_ONLY) return false
+        val answer = CompletableDeferred<Boolean>()
+        pendingApproval = answer
+        mutableState.update { s ->
+            if (s.threadId == threadId) s.copy(
+                approval = dev.codex.mobile.ui.Approval(spec.name, spec.risk, arguments),
+                status = "Waiting for approval"
+            ) else s
+        }
+        return try {
+            withTimeout(5 * 60 * 1000L) { answer.await() }
+        } finally {
+            if (pendingApproval === answer) pendingApproval = null
+            mutableState.update { s -> if (s.threadId == threadId) s.copy(approval = null) else s }
         }
     }
 
@@ -277,11 +319,68 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun selectProject(name: String) {
         val projectName = name.trim()
         if (projectName.isEmpty()) { unavailable("Choose a project name."); return }
-        mutableState.update { current ->
-            current.copy(project = projectName, projects = (current.projects + projectName).distinct(),
-                notice = "Selected '" + projectName + "' for this session. No device folder was opened or created.")
-        }
-        persist()
+        try {
+            val root = ProjectWorkspacePaths.root(getApplication<Application>().filesDir, projectName)
+            val workspace = Workspace(root)
+            activeWorkspace = workspace
+            mutableState.update { current ->
+                current.copy(
+                    project = projectName,
+                    projects = (current.projects + projectName).distinct(),
+                    files = workspace.files(),
+                    tabs = emptyList(),
+                    activePath = "",
+                    cwd = ".",
+                    notice = "Opened app-private project storage. SAF folder import, GitHub, and MCP are not connected."
+                )
+            }
+            persist()
+        } catch (e: Exception) { unavailable(safeMessage(e, "Could not open project workspace.")) }
+    }
+
+    private suspend fun refreshWorkspace() {
+        val workspace = activeWorkspace ?: run { unavailable("Select a project first."); return }
+        try {
+            val files = workspace.files()
+            mutableState.update { it.copy(files = files, notice = "Refreshed " + files.size + " local project files. SAF import is not connected.") }
+        } catch (e: Exception) { unavailable(safeMessage(e, "Could not refresh project files.")) }
+    }
+
+    private suspend fun openFile(path: String) {
+        val workspace = activeWorkspace ?: run { unavailable("Select a project before opening files."); return }
+        try {
+            val file = workspace.resolve(path)
+            require(!file.isDirectory) { "Choose a file, not a directory." }
+            val existing = mutableState.value.tabs.firstOrNull { it.path == path }
+            val text = existing?.text ?: if (file.exists()) workspace.read(path) else ""
+            mutableState.update { s ->
+                val tabs = if (existing != null) s.tabs else s.tabs + dev.codex.mobile.ui.EditorTab(path, text)
+                s.copy(tabs = tabs, activePath = path, notice = if (file.exists()) "" else "New file buffer. Save writes inside this app-private workspace.")
+            }
+        } catch (e: Exception) { unavailable(safeMessage(e, "Could not open project file.")) }
+    }
+
+    private fun editFile(path: String, text: String) {
+        if (activeWorkspace == null) { unavailable("Select a project before editing."); return }
+        mutableState.update { s -> s.copy(tabs = s.tabs.map { if (it.path == path) it.copy(text = text, dirty = true) else it }) }
+    }
+
+    private suspend fun saveFile(path: String) {
+        val workspace = activeWorkspace ?: run { unavailable("Select a project before saving."); return }
+        val tab = mutableState.value.tabs.firstOrNull { it.path == path } ?: run { unavailable("Open the file before saving."); return }
+        try {
+            workspace.write(path, tab.text)
+            val files = workspace.files()
+            mutableState.update { s -> s.copy(tabs = s.tabs.map { if (it.path == path) it.copy(dirty = false) else it }, files = files, notice = "Saved in app-private project storage.") }
+        } catch (e: Exception) { unavailable(safeMessage(e, "Could not save project file.")) }
+    }
+
+    private suspend fun runCommand(command: String) {
+        val workspace = activeWorkspace ?: run { unavailable("Select a project first."); return }
+        try {
+            val (cwd, output) = workspace.command(command, mutableState.value.cwd)
+            mutableState.update { s -> s.copy(cwd = cwd, terminal = (s.terminal + ("$ " + command) + output).takeLast(100), notice = "Restricted system-command allowlist only; arbitrary shell, scripts, and Git are unavailable.") }
+        } catch (e: Exception) { unavailable(safeMessage(e, "Command was not run.")) }
     }
 
     private suspend fun selectThread(id: String) {

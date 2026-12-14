@@ -112,6 +112,7 @@ class ProviderEngine(
                     Auth.BEARER -> builder.header("Authorization", "Bearer " + apiKey.trim())
                     Auth.API_KEY -> builder.header("x-api-key", apiKey.trim())
                     Auth.GOOGLE -> builder.header("x-goog-api-key", apiKey.trim())
+                    Auth.CUSTOM_HEADER -> builder.header(profile.authHeaderName.trim(), profile.authPrefix + apiKey.trim())
                     Auth.NONE -> Unit
                 }
             } catch (_: IllegalArgumentException) { error("Invalid API key or header") }

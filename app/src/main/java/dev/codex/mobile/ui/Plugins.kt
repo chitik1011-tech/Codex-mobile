@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 
 import androidx.compose.ui.platform.LocalUriHandler
 import dev.codex.integrations.McpServer
+import dev.codex.integrations.McpTransport
 import dev.codex.integrations.PluginConfig
 import dev.codex.core.ToolSpec
 import kotlinx.serialization.json.*
@@ -40,6 +41,7 @@ import kotlinx.serialization.json.*
     var url by remember { mutableStateOf("") }
     var search by remember(p.searchUrl) { mutableStateOf(p.searchUrl) }
     var client by remember { mutableStateOf("") }
+    var transport by remember { mutableStateOf(McpTransport.HTTP) }
     var error by remember { mutableStateOf("") }
     val uriHandler = LocalUriHandler.current
     fun configure(change: () -> PluginConfig) {
@@ -80,7 +82,16 @@ import kotlinx.serialization.json.*
         p.servers.forEach { server ->
             key(server.id, server.url) {
                 Turn(server.id, server.enabled) { enabled -> configure { p.copy(servers = p.servers.map { if (it.id == server.id) it.copy(enabled = enabled) else it }) } }
-                Label(server.url)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Choice(server.transportType.name, McpTransport.entries.map { it.name }) { value ->
+                        configure { p.copy(servers = p.servers.map { if (it.id == server.id) it.copy(transportType = McpTransport.valueOf(value)) else it }) }
+                    }
+                    Label(if (server.transportType == McpTransport.STDIO) "Bundled process" else server.url)
+                }
+                if (server.transportType != McpTransport.STDIO) {
+                    Field("Custom headers (JSON object)", "", lines = 3) { }
+                    Credential("headers:" + server.id, "Custom headers JSON (optional)", send)
+                }
                 Credential("mcp:" + server.id, "Bearer token (optional)", send)
                 Row {
                     OutlinedButton({ send(Action.Discover(server.id)) }, enabled = server.enabled) { Text("Discover tools") }

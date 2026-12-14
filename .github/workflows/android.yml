@@ -26,7 +26,7 @@ jobs:
       - name: Check module boundaries and dependency versions
         run: ./gradlew checkArchitecture :app:dependencies --configuration debugRuntimeClasspath
       - name: Compile and test
-        run: ./gradlew testDebugUnitTest :core:test :workspace:test :providers:test :integrations:test :app:assembleDebug --continue
+        run: ./gradlew :app:testDebugUnitTest :core:test :workspace:test :providers:test :integrations:test :app:assembleDebug --continue
       - name: Android lint
         run: ./gradlew :app:lintDebug
       - uses: actions/upload-artifact@v4

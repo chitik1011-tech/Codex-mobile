@@ -5,7 +5,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Serializable enum class Protocol { RESPONSES, CHAT, ANTHROPIC, GEMINI }
-@Serializable enum class Auth { BEARER, API_KEY, GOOGLE, NONE }
+@Serializable enum class Auth { BEARER, API_KEY, GOOGLE, CUSTOM_HEADER, NONE }
 
 /** Capability switches describe the selected model. Credentials stay outside the profile. */
 @Serializable
@@ -15,6 +15,9 @@ data class ProviderProfile(
     val model: String,
     val protocol: Protocol = Protocol.CHAT,
     val auth: Auth = Auth.BEARER,
+    /** Header name and prefix for providers with a non-standard API-key header. */
+    val authHeaderName: String = "X-API-Key",
+    val authPrefix: String = "",
     val context: Int = 32768,
     val maxOutput: Int = 4096,
     val temperature: Double? = null,
@@ -32,6 +35,12 @@ data class ProviderProfile(
         require(!requireModel || model.isNotBlank()) { "Enter a model ID" }
         require(maxOutput > 0 && context > maxOutput) { "Context must exceed the positive output token limit" }
         require(timeout in 1..3600) { "Timeout must be 1–3600 seconds" }
+        if (auth == Auth.CUSTOM_HEADER) {
+            require(authHeaderName.matches(Regex("^[A-Za-z0-9-]+$"))) { "Invalid authentication header name" }
+            require(authHeaderName.lowercase() !in setOf("host", "content-length", "transfer-encoding", "connection", "proxy-authorization")) {
+                "Authentication header cannot override a transport header"
+            }
+        }
         require(temperature == null || temperature in 0.0..2.0) { "Temperature must be 0–2" }
     }
 

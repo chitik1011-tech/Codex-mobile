@@ -47,9 +47,17 @@ class ProviderSecretPolicyTest {
     }
 
     @Test
-    fun explicitClearMarkerRemovesAnExistingApiKey() {
-        val existing = ProviderSecret(profile.name, profile.baseUrl, "secret")
-        val cleared = mergeProviderSecret(existing, profile, "{}", "")
-        assertEquals("", cleared.apiKey)
+    fun apiKeyFormatsAreNotReservedForClearCommands() {
+        val literal = mergeProviderSecret(null, profile, "{}", "")
+        assertEquals("{}", literal.apiKey)
+    }
+
+    @Test
+    fun explicitClearRemovesOnlyTheApiKeyAndPreservesCustomHeaders() {
+        val existing = ProviderSecret(profile.name, profile.baseUrl, "secret", mapOf("X-Tenant" to "tenant-a"))
+        val cleared = clearApiKey(existing)
+        assertEquals("", cleared?.apiKey)
+        assertEquals(mapOf("X-Tenant" to "tenant-a"), cleared?.headers)
+        assertEquals(null, clearApiKey(ProviderSecret(profile.name, profile.baseUrl, "secret")))
     }
 }

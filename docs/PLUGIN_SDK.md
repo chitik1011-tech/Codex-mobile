@@ -2,7 +2,7 @@
 
 ## Установка через MCP
 
-1. Добавьте уникальный ID сервера, например docs, и адрес HTTPS без параметров или данных авторизации. На этом устройстве допускается loopback HTTP, если его разрешает конфигурация Android. Для приватного сервера сохраните Bearer-токен в отдельном поле.
+1. Добавьте уникальный ID сервера, например docs, и адрес HTTPS без параметров или данных авторизации. На этом устройстве допускается loopback HTTP, если его разрешает конфигурация Android. Для приватного сервера сохраните Bearer-токен в отдельном поле. Поле Custom headers принимает JSON с текстовыми значениями, например `{"X-Workspace":"example"}`. Заголовки и токены зашифрованы и привязаны к идентификатору и адресу сервера.
 2. Включите сервер и запросите список инструментов. Выберите разрешённые имена. Пустой список блокирует вызовы.
 3. Вызовите выбранный инструмент с JSON `{"describe":true}` для просмотра схемы. Для исполнения передайте `{"arguments":{"query":"example"}}`. Проверьте имя назначения и аргументы перед подтверждением. Ответ сервера может содержать недоверенный текст.
 4. Выключите или удалите сервер для отзыва доступа. Для переноса конфигурации экспортируйте JSON. Токены хранятся отдельно. Проверьте адреса после импорта, прежде чем разрешить соединения.
@@ -13,7 +13,11 @@
 {"githubEnabled":true,"githubWrite":false,"gitEnabled":true,"servers":[{"id":"docs","url":"https://example.org/mcp","enabled":false,"allowedTools":["lookup"]}]}
 ```
 
-Поддерживается Streamable HTTP с ответами JSON и SSE. Клиент обрабатывает initialize, notifications/initialized, tools/list и tools/call. Версии протокола 2025-03-26, 2025-06-18 и 2025-11-25. Внешние бинарники, stdio, устаревший HTTP+SSE с отдельным endpoint и запросы сервера на доступ к локальным ресурсам не поддерживаются. Регистрация новых инструментов происходит по именам из списка разрешений, описание от сервера не добавляется в системные инструкции.
+Выберите транспорт при установке. Для Streamable HTTP укажите единый адрес MCP. Клиент принимает ответы JSON и SSE. В режиме Legacy SSE укажите адрес потока событий. Первое событие endpoint задаёт адрес POST на том же хосте, порту и протоколе. Клиент отклоняет редиректы и попытки изменить адрес назначения на другой сервер.
+
+Через stdio приложение запускает только доступные исполняемые файлы вида `libmcp_*.so` из каталога нативных библиотек установленного приложения. Список исключает изменяемые файлы и ссылки. Сервер получает доступ уровня приложения и запускается в папке проекта с пустым окружением. В текущей сборке таких бинарников нет. Произвольные команды и внешние исполняемые файлы из проекта недоступны.
+
+Клиент обрабатывает initialize, notifications/initialized, tools/list и tools/call. Версии протокола 2024-11-05, 2025-03-26, 2025-06-18 и 2025-11-25. Запросы сервера на доступ к локальным ресурсам отключены. Регистрация инструментов происходит по именам из списка разрешений.
 
 ## GitHub и Git
 
@@ -21,10 +25,12 @@
 
 | Инструмент | Аргументы и действия |
 |---|---|
-| github_read | action со значением repos, branches, files, issues, issue, pulls, diff, runs, jobs или artifacts. Для всех кроме repos укажите repo в виде owner/name. Для issue, diff, jobs требуется id, для files доступны branch и path. Для списков используйте page. |
+| github_read | action со значением account, repos, branches, commits, files, issues, issue, pulls, diff, runs, jobs или artifacts. Для commits доступен фильтр branch. Для всех кроме account и repos укажите repo в виде owner/name. Для issue, diff, jobs требуется id, для files доступны branch и path. Для списков используйте page. |
 | github_write | create_repo с name создаёт приватный репозиторий. put_file принимает repo, branch, path, message, content и sha для замены. branch и merge работают с branch и base. pull_request дополнительно принимает title и body. create_issue требует repo и title. |
 | github_artifact | repo и числовой id. Скачивает архив до 256 МиБ в рабочую папку без распаковки. |
-| git_clone | repo и branch обязательны для всех git_* операций. Откройте новый пустой проект. |
+| git_clone | repo и branch обязательны для всех git_* операций, кроме git_status. Откройте новый пустой проект. |
+| git_status | Без аргументов. Показывает отличия от индекса и ожидающие отправки коммиты. |
+| git_switch | Загрузить другую ветку GitHub. Сначала отправьте ожидающие коммиты и сохраните изменения отслеживаемых файлов. Локальные файлы, отсутствующие в обеих ветках, сохраняются. |
 | git_fetch, git_pull | Получить индекс удалённой версии, обновить проект. При конфликте задайте resolutions, например `{"README.md":"ours","notes.txt":"theirs"}`. Сохраните локальную версию через ours и при необходимости объедините изменения в редакторе. |
 | git_commit, git_push | Явно укажите paths как массив и message для коммита. Содержимое передаётся на GitHub при git_commit. git_push передвигает ссылку ветки с force=false. |
 
@@ -57,3 +63,6 @@ class ProjectList(private val names: () -> List<String>) : Tool {
 - [GitHub Git Data](https://docs.github.com/en/rest/git)
 - [GitHub OAuth Device Flow](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow)
 - [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+- [MCP HTTP с SSE и stdio](https://modelcontextprotocol.io/specification/2024-11-05/basic/transports)
+- [GitHub Commits](https://docs.github.com/en/rest/commits/commits)
+- [GitHub Users](https://docs.github.com/en/rest/users/users)

@@ -79,12 +79,23 @@ import dev.codex.providers.ProviderProfile
     var seconds by remember { mutableStateOf(p.timeout.toString()) }
     var error by remember { mutableStateOf("") }
     val saved = s.profiles.find { it.name == p.name }
+    fun pickModel(id: String) {
+        val next = p.selectModel(id, s.catalog)
+        if (p.context != next.context) context = next.context.toString()
+        if (p.maxOutput != next.maxOutput) output = next.maxOutput.toString()
+        p = next.copy(model = id)
+    }
     Field("Provider name", p.name) { p = p.copy(name = it) }
-    Field("Base URL", p.baseUrl) { p = p.copy(baseUrl = it) }
+    Field("Base URL", p.baseUrl) { p = p.copy(baseUrl = it, speed = "default", discovered = null) }
     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-        Column { Label("Protocol"); Choice(p.protocol.name, Protocol.entries.map { it.name }) { p = p.copy(protocol = Protocol.valueOf(it)) } }
+        Column { Label("Protocol"); Choice(p.protocol.name, Protocol.entries.map { it.name }) { p = p.copy(protocol = Protocol.valueOf(it), speed = "default", effort = "", discovered = null) } }
         Spacer(Modifier.width(12.dp))
         Column { Label("Authentication"); Choice(p.auth.name, Auth.entries.map { it.name }) { p = p.copy(auth = Auth.valueOf(it)) } }
+    }
+    if (p.auth == Auth.CUSTOM_HEADER) {
+        Field("API key header name", p.authHeaderName) { p = p.copy(authHeaderName = it) }
+        Field("Prefix before API key (optional)", p.authPrefix) { p = p.copy(authPrefix = it) }
+        Label("Include any trailing space in the prefix. Keep secrets in the encrypted API key field.")
     }
     if (saved != null && saved.baseUrl == p.baseUrl) Label("Leave credentials blank to keep stored values. Enter {} to clear custom headers.")
     else Label("Enter credentials only for a URL you trust. Use HTTPS or device loopback.")
@@ -93,9 +104,9 @@ import dev.codex.providers.ProviderProfile
         TextButton({ send(Action.ClearProviderKey(p.name)); key = "" }) { Text("Clear saved API key") }
     }
     Field("Custom headers (JSON object)", headers, secret = true) { headers = it }
-    Field("Model ID", p.model) { p = p.copy(model = it) }
+    Field("Model ID", p.model) { pickModel(it) }
     if (s.models.isNotEmpty() && p.baseUrl == s.profile?.baseUrl) {
-        Choice("Choose a model", s.models.filter { it.contains(p.model, true) || p.model == preset.model }.take(100)) { p = p.copy(model = it) }
+        Choice("Choose a model", s.models.filter { it.contains(p.model, true) || p.model == preset.model }.take(100)) { pickModel(it) }
         Label("Type part of a model ID to filter the first 100 matches.")
     }
     Field("Fallback model ID", p.fallback) { p = p.copy(fallback = it) }
@@ -107,7 +118,12 @@ import dev.codex.providers.ProviderProfile
         Field("Temperature", temperature, Modifier.weight(1f)) { temperature = it }
         Field("Timeout (s)", seconds, Modifier.weight(1f)) { seconds = it }
     }
-    Field("Reasoning effort (optional)", p.effort) { p = p.copy(effort = it) }
+    if (p.efforts.isNotEmpty()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Label("Reasoning effort", Modifier.weight(1f))
+            Choice(p.effort.ifBlank { "Default" }, listOf("Default") + p.efforts) { p = p.copy(effort = if (it == "Default") "" else it) }
+        }
+    } else Field("Reasoning effort (optional)", p.effort) { p = p.copy(effort = it) }
     Turn("Streaming", p.streaming) { p = p.copy(streaming = it) }
     Turn("Tool calling", p.tools) { p = p.copy(tools = it) }
     Turn("Image input", p.images) { p = p.copy(images = it) }
@@ -117,6 +133,7 @@ import dev.codex.providers.ProviderProfile
         try {
             val ready = p.copy(name = p.name.trim(), baseUrl = p.baseUrl.trim(), model = p.model.trim(), fallback = p.fallback.trim(),
                 context = context.toInt(), maxOutput = output.toInt(), temperature = temperature.takeIf { it.isNotBlank() }?.toDouble(), timeout = seconds.toInt())
+            require(ready.authPrefix.length <= 128 && ready.authPrefix.all { it.code in 32..126 }) { "Invalid authentication prefix" }
             ready.validate()
             send(Action.SaveProfile(ready, key.trim(), headers.trim()))
             key = ""; headers = ""; error = ""

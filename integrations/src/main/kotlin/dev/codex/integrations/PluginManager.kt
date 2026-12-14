@@ -99,7 +99,7 @@ class PluginManager(
         if (config.githubEnabled) {
             val github = GitHub(githubToken)
             add(tool("github_read", Risk.NETWORK,
-                "GitHub action account, repos, branches, commits, files, issues, issue, pulls, diff, runs, jobs or artifacts. Provide repo owner/name except for repos. id for issue, diff (PR number) and jobs (run ID).",
+                "GitHub action account, repos, branches, commits, files, issues, issue, pulls, diff, runs, jobs or artifacts. Provide repo owner/name except for account and repos. branch filters commits. id for issue, diff (PR number) and jobs (run ID).",
                 schema("action", "repo?", "branch?", "path?", "id?", "page?"), github::read))
             add(tool("github_artifact", Risk.DESTRUCTIVE, "Download a GitHub Actions artifact as a zip to this project.",
                 schema("repo", "id")) { github.artifact(it, root) })

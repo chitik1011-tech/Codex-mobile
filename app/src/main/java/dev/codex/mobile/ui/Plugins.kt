@@ -59,7 +59,7 @@ import kotlinx.serialization.json.*
         if (p.githubEnabled) {
             Turn("Git", p.gitEnabled) { configure { p.copy(gitEnabled = it) } }
             Turn("Allow GitHub writes", p.githubWrite) { configure { p.copy(githubWrite = it) } }
-            Label(if (s.githubConnected) "GitHub connected" else "For private repositories, add a fine-grained token or sign in.")
+            Label(if (s.githubConnected) "GitHub credential saved · use Account to verify" else "For private repositories, add a fine-grained token or sign in.")
             Credential("github", "Personal access token", send)
             Field("GitHub OAuth client ID", client) { client = it }
             OutlinedButton({ send(Action.Authorize(client.trim())) }, enabled = client.isNotBlank()) { Text("Sign in with device code") }
@@ -68,7 +68,13 @@ import kotlinx.serialization.json.*
                 TextButton({ runCatching { uriHandler.openUri(s.deviceUrl) }.onFailure { error = "Open github.com/login/device in your browser." } },
                     enabled = s.deviceUrl == "https://github.com/login/device") { Text("Open GitHub in browser") }
             }
-            Button({ nav(Pane.TOOLS) }) { Text("Open GitHub & tools") }
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                Button({ nav(Pane.TOOLS) }) { Text("Open GitHub & tools") }
+                if (s.githubConnected) TextButton({
+                    send(Action.Invoke("github_read", buildJsonObject { put("action", "account") }.toString()))
+                    nav(Pane.TOOLS)
+                }, enabled = !s.busy) { Text("Account") }
+            }
         }
         HorizontalDivider()
         Heading("Web search")
@@ -77,21 +83,22 @@ import kotlinx.serialization.json.*
         if (p.searchUrl.isNotEmpty()) Credential("search", "Bearer token for " + p.searchUrl, send)
         HorizontalDivider()
         Heading("MCP servers")
-        Label("Streamable HTTP · Only explicitly enabled tools are shared with the model.")
+        Label("Only explicitly enabled tools are shared with the model. MCP calls require confirmation.")
         if (error.isNotBlank()) Text(error, color = palette.error)
         p.servers.forEach { server ->
             key(server.id, server.url) {
                 Turn(server.id, server.enabled) { enabled -> configure { p.copy(servers = p.servers.map { if (it.id == server.id) it.copy(enabled = enabled) else it }) } }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Choice(server.transportType.name, McpTransport.entries.map { it.name }) { value ->
+                    if (server.transportType == McpTransport.STDIO) Label("STDIO · ")
+                    else Choice(server.transportType.name, listOf("HTTP", "SSE")) { value ->
                         configure { p.copy(servers = p.servers.map { if (it.id == server.id) it.copy(transportType = McpTransport.valueOf(value)) else it }) }
                     }
-                    Label(if (server.transportType == McpTransport.STDIO) "Bundled process" else server.url)
+                    Label(server.url)
                 }
                 if (server.transportType != McpTransport.STDIO) {
-                    Credential("headers:" + server.id, "Custom headers JSON (optional)", send, secret = false, lines = 4)
+                    Credential("headers:" + server.id, "Custom headers JSON (optional)", send)
+                    Credential("mcp:" + server.id, "Bearer token (optional)", send)
                 }
-                Credential("mcp:" + server.id, "Bearer token (optional)", send)
                 Row {
                     OutlinedButton({ send(Action.Discover(server.id)) }, enabled = server.enabled) { Text("Discover tools") }
                     TextButton({ configure { p.remove(server.id) } }) { Text("Remove") }
@@ -108,8 +115,17 @@ import kotlinx.serialization.json.*
             }
         }
         Field("Server ID (1–16 characters)", serverId) { serverId = it }
-        Field("Server URL", url) { url = it }
-        OutlinedButton({ configure { p.install(McpServer(serverId.trim(), url.trim())) } }, enabled = serverId.isNotBlank() && url.isNotBlank()) { Text("Install MCP server") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Label("Transport", Modifier.weight(1f))
+            Choice(transport.name, McpTransport.entries.map { it.name }) { transport = McpTransport.valueOf(it); url = "" }
+        }
+        when (transport) {
+            McpTransport.STDIO -> if (s.stdioServers.isEmpty()) Label("No bundled MCP executables in this build.")
+                else Choice(url.ifBlank { "Select bundled process" }, s.stdioServers) { url = it }
+            else -> Field(if (transport == McpTransport.HTTP) "Streamable HTTP URL" else "Legacy SSE URL", url) { url = it }
+        }
+        OutlinedButton({ configure { p.install(McpServer(serverId.trim(), url.trim(), transportType = transport)) } },
+            enabled = serverId.isNotBlank() && url.isNotBlank() && (transport != McpTransport.STDIO || url in s.stdioServers)) { Text("Install MCP server") }
         HorizontalDivider()
         Label("Configuration excludes credentials.")
         Row {
@@ -119,15 +135,15 @@ import kotlinx.serialization.json.*
     }
 }
 
-@Composable private fun Credential(id: String, hint: String, send: Dispatch, secret: Boolean = true, lines: Int = 1) {
+@Composable private fun Credential(id: String, hint: String, send: Dispatch) {
     var token by remember(id, hint) { mutableStateOf("") }
     var clear by remember { mutableStateOf(false) }
-    Field(hint, token, secret = secret, lines = lines) { token = it }
+    Field(hint, token, secret = true) { token = it }
     Row {
-        TextButton({ send(Action.Secret(id, token.trim())); token = "" }, enabled = token.isNotBlank()) { Text("Save token") }
+        TextButton({ send(Action.Secret(id, token.trim())); token = "" }, enabled = token.isNotBlank()) { Text(if (id.startsWith("headers:")) "Save headers" else "Save token") }
         TextButton({ clear = true }) { Text("Clear") }
     }
-    if (clear) Verify("Remove stored token?", hint, "Remove", { clear = false }) { clear = false; send(Action.Secret(id, "")) }
+    if (clear) Verify("Remove stored credential?", hint, "Remove", { clear = false }) { clear = false; send(Action.Secret(id, "")) }
 }
 
 @Composable internal fun Tools(s: UiState, send: Dispatch, nav: (Pane) -> Unit) {
@@ -140,8 +156,10 @@ import kotlinx.serialization.json.*
             Spacer(Modifier.weight(1f))
             TextButton({ nav(Pane.PLUGINS) }) { Text("Plugins") }
         }
-        if (current != null) key(current.name) { ToolForm(current, send) }
+        if (s.plugins.githubEnabled && s.plugins.gitEnabled) GitPanel(s, send)
         if (s.toolResult.isNotEmpty()) { Heading("Result"); Code(s.toolResult) }
+        HorizontalDivider(color = palette.outlineVariant)
+        if (current != null) key(current.name) { ToolForm(current, send) }
     }
 }
 
@@ -150,7 +168,7 @@ import kotlinx.serialization.json.*
     val required = spec.schema["required"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
     val input = remember { mutableStateMapOf<String, String>() }
     val actions = when (spec.name) {
-        "github_read" -> listOf("repos", "branches", "files", "issues", "issue", "pulls", "diff", "runs", "jobs", "artifacts")
+        "github_read" -> listOf("repos", "account", "branches", "commits", "files", "issues", "issue", "pulls", "diff", "runs", "jobs", "artifacts")
         "github_write" -> listOf("create_repo", "put_file", "branch", "merge", "pull_request", "create_issue")
         else -> emptyList()
     }
@@ -179,4 +197,84 @@ import kotlinx.serialization.json.*
             error = ""; send(Action.Invoke(spec.name, args.toString()))
         } catch (_: IllegalArgumentException) { error = "Use valid JSON for numbers, booleans, arrays and objects." }
     }) { Text("Run " + spec.name) }
+}
+
+@Composable private fun GitPanel(s: UiState, send: Dispatch) {
+    val git = s.git
+    var repo by rememberSaveable(s.project, git?.repo) { mutableStateOf(git?.repo.orEmpty()) }
+    var branch by rememberSaveable(s.project, git?.branch) { mutableStateOf(git?.branch.orEmpty()) }
+    var message by rememberSaveable(s.project, git?.head) { mutableStateOf("") }
+    var title by rememberSaveable(s.project) { mutableStateOf("") }
+    var base by rememberSaveable(s.project) { mutableStateOf("main") }
+    var selected by remember(git?.changed) { mutableStateOf(emptySet<String>()) }
+    var lookup by remember(s.project) { mutableStateOf("") }
+    val branches = remember(s.toolResult, lookup, repo) {
+        if (lookup != repo || lookup.isBlank()) emptyList() else runCatching {
+            Json.parseToJsonElement(s.toolResult).jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content }
+        }.getOrDefault(emptyList())
+    }
+    fun invoke(tool: String, args: JsonObjectBuilder.() -> Unit = {}) {
+        send(Action.Invoke(tool, buildJsonObject {
+            put("repo", repo.trim())
+            put("branch", branch.trim())
+            args()
+        }.toString()))
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.primaryContainer).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Heading("Source control")
+        if (git == null) Field("Owner/repository", repo) { repo = it }
+        else Label(git.repo + " · " + git.branch + " · " + git.head.take(8) + if (git.pending) " · Push pending" else "")
+        Field("Branch", branch) { branch = it }
+        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ lookup = repo; invoke("github_read") { put("action", "branches") } }, enabled = repo.isNotBlank()) { Text("List branches") }
+            if (branches.isNotEmpty()) Choice("Select branch", branches) { branch = it }
+            if (git == null) TextButton({ invoke("git_clone") }, enabled = branch.isNotBlank() && repo.isNotBlank()) { Text("Clone") }
+            else if (git.branch != branch) {
+                TextButton({ invoke("git_switch") }, enabled = branch.isNotBlank() && !git.pending) { Text("Switch branch") }
+                if (s.tools.any { it.name == "github_write" }) {
+                    TextButton({ invoke("github_write") {
+                        put("action", "branch"); put("base", git.branch)
+                    } }, enabled = branch.isNotBlank() && !git.pending) { Text("Create on GitHub") }
+                }
+            }
+            else {
+                TextButton({ invoke("git_fetch") }) { Text("Fetch") }
+                TextButton({ invoke("git_pull") }, enabled = !git.pending) { Text("Pull") }
+                TextButton({ send(Action.Refresh) }) { Text("Refresh") }
+            }
+        }
+        if (git != null && git.branch == branch) {
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                TextButton({ lookup = ""; invoke("github_read") { put("action", "commits") } }) { Text("Commits") }
+                TextButton({ lookup = ""; invoke("github_read") { put("action", "issues") } }) { Text("Issues") }
+                TextButton({ lookup = ""; invoke("github_read") { put("action", "pulls") } }) { Text("Pull requests") }
+                TextButton({ lookup = ""; invoke("github_read") { put("action", "runs") } }) { Text("Actions") }
+            }
+            Label(if (git.changed.isEmpty()) "Working tree clean" else git.changed.size.toString() + " changed paths")
+            val canWrite = s.tools.any { it.name == "git_commit" }
+            git.changed.entries.take(100).forEach { (path, kind) ->
+                if (canWrite) Turn(kind + "  " + path, path in selected) { on ->
+                    selected = if (on) selected + path else selected - path
+                } else Label(kind + "  " + path)
+            }
+            if (git.changed.size > 100) Label("First 100 paths shown. Use git_commit below for other paths.")
+            if (canWrite) {
+                Label("Commit uploads the selected files to GitHub. Push advances the branch.")
+                Field("Commit message", message) { message = it }
+                Row {
+                    TextButton({ invoke("git_commit") {
+                        put("message", message.trim())
+                        putJsonArray("paths") { selected.forEach { add(it) } }
+                    } }, enabled = selected.size in 1..50 && message.isNotBlank()) { Text("Commit (" + selected.size + ")") }
+                    TextButton({ invoke("git_push") }, enabled = git.pending) { Text("Push") }
+                }
+                Field("Base branch", base) { base = it }
+                Field("Pull request title", title) { title = it }
+                TextButton({ invoke("github_write") {
+                    put("action", "pull_request"); put("base", base.trim()); put("title", title.trim())
+                } }, enabled = !git.pending && title.isNotBlank() && base.isNotBlank() && base != branch) { Text("Create pull request") }
+            } else Label("To publish, add a GitHub credential and enable GitHub writes in Plugins.")
+        }
+    }
 }

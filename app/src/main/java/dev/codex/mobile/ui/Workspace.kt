@@ -103,7 +103,7 @@ import kotlinx.coroutines.launch
     }
     closing?.let { path -> Verify("Discard unsaved edits?", path, "Discard", { closing = null }) {
         closing = null; send(Action.Close(path))
-    }
+    } }
     deleting?.let { path -> Verify("Delete file?", "This removes the file from the project and can be restored from Changes.\n" + path, "Delete", { deleting = null }) {
         deleting = null; send(Action.DeleteFile(path))
     } }

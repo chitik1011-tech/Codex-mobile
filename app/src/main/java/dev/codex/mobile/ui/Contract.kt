@@ -46,6 +46,7 @@ sealed interface Action {
     data class SaveProfile(val profile: ProviderProfile, val key: String, val headers: String) : Action // JSON. Blank retains existing secrets only at unchanged URL.
     data class Select(val profile: ProviderProfile) : Action // Includes model/effort changes.
     data class DeleteProfile(val name: String) : Action
+    data class ClearProviderKey(val name: String) : Action
     data object LoadModels : Action // Test active connection.
     data object ImportFolder : Action
     data object ExportFile : Action // Active tab.

@@ -14,14 +14,13 @@
 
 Проверены README и лицензия Apache-2.0 в репозитории [openai/codex](https://github.com/openai/codex). Исходный проект описывает CLI, а не Android-приложение. В этой итерации его код не копировался; лицензия и исходники учтены как справочный материал. Это не подтверждает визуальную эквивалентность Codex Desktop. Нельзя заявлять интерфейс 1:1 или полное соответствие функций без отдельной реализации и проверки.
 
-## План дальнейшей интеграции
+## Следующий этап
 
-1. Проверять каждый новый main commit через GitHub Actions: архитектурные проверки, compile/unit tests, Android lint и debug APK.
-2. Убедиться, что push-to-main workflow завершится успешно; успешный PR run #8 не заменяет проверку на main.
-3. Подключить инструменты и agent runtime в приложение, добавить GitHub/MCP authentication, SAF-проект, редактор и сохранение сессий в Room.
-4. Реализовать и проверить субагентов и полный набор провайдеров/моделей, не ограничиваясь адаптерами или настройками.
-5. Установить APK на Android-устройство и пройти реальные сценарии API, разрешений, файлов, GitHub/MCP и локальных инструментов.
+1. Сохранять зелёный GitHub Actions на main для architecture check, compile/unit tests, Android lint и debug APK.
+2. Подключить инструменты и agent runtime в приложение, добавить GitHub/MCP authentication, SAF-проект, редактор и сохранение сессий в Room.
+3. Реализовать и проверить субагентов и полный набор провайдеров/моделей, не ограничиваясь адаптерами или настройками.
+4. Установить APK на Android-устройство и пройти реальные сценарии API, разрешений, файлов, GitHub/MCP и локальных инструментов.
 
 ## Текущая проверенная точка
 
-PR #8 объединён в `main` на commit `be24641b74959346d154eaaacddd029282800582`; он добавил launcher, streaming UI, Keystore/DataStore и очистку ключа. PR Actions run `49404264795` прошёл архитектурную проверку, compile/tests, assembleDebug и lint; debug APK artifact `16814988084` загружен из PR run. Новый workflow после push в main ещё выполняется, поэтому main verification и его APK artifact не подтверждены. Функции и ограничения отслеживаются в `TASKS.md` и `PROGRESS.md`.
+PR #8 объединён в `main` на commit `be24641b74959346d154eaaacddd029282800582`; он добавил launcher, streaming UI, Keystore/DataStore и очистку ключа. PR run `49404264795` прошёл architecture check, compile/tests, assembleDebug и lint; из него загружен artifact `16814988084`. Затем main run [`49404839062`](https://github.com/chitik1011-tech/Codex-mobile/actions/runs/49404839062) на том же commit прошёл architecture check, compile/unit tests, Android lint и сборку; debug APK artifact `16815397219` (17,272,573 bytes) загружен из main run. Установка на устройство и функциональная эквивалентность Codex Desktop не проверены. Детали — в `TASKS.md` и `PROGRESS.md`.

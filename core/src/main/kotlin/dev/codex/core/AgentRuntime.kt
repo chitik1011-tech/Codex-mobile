@@ -45,9 +45,12 @@ class AgentRuntime(
 
             val calls = reply.message.calls
             require(calls.size <= policy.maxCallsPerTurn) { "Too many tool calls in one turn" }
+            // Validate the entire batch before performing any side effects.
+            calls.forEach { call ->
+                require(call.id.isNotBlank() && seenCallIds.add(call.id)) { "Duplicate or empty tool call ID" }
+            }
             for (call in calls) {
                 currentCoroutineContext().ensureActive()
-                require(call.id.isNotBlank() && seenCallIds.add(call.id)) { "Duplicate or empty tool call ID" }
                 val tool = toolsByName[call.name]
                 if (tool == null) {
                     messages += Message(role = "tool", text = "Tool unavailable", callId = call.id, name = call.name)

@@ -46,7 +46,7 @@ internal object ChatCompletions : ProtocolAdapter {
             "length" -> limitReached = true
             "content_filter", "error" -> error("Completion stopped by provider")
         }
-        if (choice.text("finish_reason") != null) complete = true
+        if (choice.text("finish_reason") in setOf("stop", "tool_calls", "function_call", "length")) complete = true
         val msg = choice.obj("delta") ?: choice.obj("message") ?: return@with
         text.append(msg.text("content") ?: msg.text("refusal").orEmpty())
         msg.list("tool_calls").forEachIndexed { index, call ->

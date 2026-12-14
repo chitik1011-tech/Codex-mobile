@@ -82,6 +82,10 @@ internal class Output {
         outputTokens = usage.num("output_tokens") ?: usage.num("completion_tokens")
             ?: usage.num("candidatesTokenCount")?.plus(usage.num("thoughtsTokenCount") ?: 0) ?: outputTokens
     }
+    // Some compatible servers omit a finish reason for plain text. Tool calls need explicit completion.
+    fun chatDone() {
+        if (calls.isEmpty()) complete = true
+    }
     fun reply(tools: List<ToolSpec>): Reply {
         check(complete) { "Incomplete provider response" }
         check(!limitReached) { "Output token limit reached" }

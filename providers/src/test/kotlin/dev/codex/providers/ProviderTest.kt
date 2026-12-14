@@ -123,4 +123,29 @@ class ProviderTest {
             assertThrows(IllegalArgumentException::class.java) { ProviderProfile("test", bad, "id").validate() }
         }
     }
+
+    @Test fun disabledToolsAndMissingFinishNeverRun() = server {
+        val partial = """{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read","arguments":"{}"}}]}}]}"""
+        sse(partial, "[DONE]")
+        sse(partial, """{"choices":[{"finish_reason":"tool_calls","delta":{}}]}""", "[DONE]")
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { ProviderEngine(profile()).complete(prompt, tools) {} }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { ProviderEngine(profile().copy(tools = false)).complete(prompt, tools) {} }
+        }
+        takeRequest()
+        assertNull(parseObject(takeRequest().body.readUtf8())["tools"])
+    }
+
+    @Test fun imagesRequireConsentAndUseInlineData() = server {
+        val image = listOf(Message("user", "Caption", image = "data:image/png;base64,YWJj"))
+        assertTrue(runCatching { ProviderEngine(profile()).complete(image, tools) {} }.isFailure)
+        assertEquals(0, requestCount)
+        enqueue(MockResponse().setBody("""{"type":"message","content":[{"type":"text","text":"caption"}]}"""))
+        val reply = ProviderEngine(profile(Protocol.ANTHROPIC).copy(streaming = false, images = true)).complete(image, tools) {}
+        assertEquals("caption", reply.message.text)
+        val part = parseObject(takeRequest().body.readUtf8()).list("messages").single().list("content").first()
+        assertEquals("YWJj", part.obj("source")?.text("data"))
+    }
 }

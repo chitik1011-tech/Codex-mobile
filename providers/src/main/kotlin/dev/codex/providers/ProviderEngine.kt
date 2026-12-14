@@ -10,8 +10,10 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 private const val LIMIT = 16L * 1024 * 1024
-private val sharedClient = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-    .retryOnConnectionFailure(false).build()
+private val sharedClient by lazy {
+    OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .retryOnConnectionFailure(false).build()
+}
 private class HttpFailure(val status: Int) : IOException("Provider returned HTTP $status")
 
 /** Thread-safe. Calls share sockets, never accumulators, cancellation or conversation state. */
@@ -65,7 +67,7 @@ class ProviderEngine(
                 val output = Output()
                 suspend fun consume(data: String) {
                     val obj = parseObject(data)
-                    check(obj.obj("error") == null && obj.text("type") != "error") { "Provider rejected the request" }
+                    check(obj["error"].let { it == null || it == kotlinx.serialization.json.JsonNull } && obj.text("type") != "error") { "Provider rejected the request" }
                     val before = output.text.length
                     adapter.parse(obj, output)
                     if (output.text.length > before) onText(output.text.substring(before))
@@ -74,7 +76,7 @@ class ProviderEngine(
                     (p.streaming && response.contentType() == null && !response.source().rangeEquals(0, JSON_START))) {
                     response.events { event ->
                         if (event == "[DONE]") {
-                            if (p.protocol == Protocol.CHAT) output.complete = true
+                            if (p.protocol == Protocol.CHAT) output.chatDone()
                             false
                         } else {
                             consume(event)

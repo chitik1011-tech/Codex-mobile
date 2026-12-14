@@ -63,7 +63,8 @@ internal enum class Pane(val title: String, val icon: ImageVector) {
         BoxWithConstraints(Modifier.safeDrawingPadding().imePadding()) {
             val wide = maxWidth >= 640.dp
             val split = maxWidth >= 760.dp && pane != Pane.CHAT
-            val showNav = wide && expanded && (!split || maxWidth >= 1120.dp)
+            val desktopWidth = maxWidth >= 1120.dp
+            val showNav = wide && expanded && (!split || desktopWidth)
             BackHandler(!drawer.isOpen && pane != Pane.CHAT) { navigate(Pane.CHAT) }
             ModalNavigationDrawer(drawerContent = {
                 ModalDrawerSheet(Modifier.width(320.dp), drawerContainerColor = palette.surfaceVariant) {
@@ -79,7 +80,7 @@ internal enum class Pane(val title: String, val icon: ImageVector) {
                         Column(Modifier.weight(1f)) {
                             Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Glyph(Icons.Outlined.Menu, "Chats") {
-                                    if (wide && (!split || maxWidth >= 1120.dp)) expanded = !expanded else scope.launch { drawer.open() }
+                                    if (wide && (!split || desktopWidth)) expanded = !expanded else scope.launch { drawer.open() }
                                 }
                                 Heading(state.threads.find { it.id == state.threadId }?.title ?: "New chat", Modifier.weight(1f))
                                 Glyph(Pane.FILES.icon, "Files", pane == Pane.FILES) { navigate(Pane.FILES) }

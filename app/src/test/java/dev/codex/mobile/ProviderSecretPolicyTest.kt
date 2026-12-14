@@ -3,6 +3,7 @@ package dev.codex.mobile
 import dev.codex.providers.Auth
 import dev.codex.providers.ProviderProfile
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class ProviderSecretPolicyTest {

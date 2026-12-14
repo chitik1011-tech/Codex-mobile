@@ -1,32 +1,35 @@
 # Ход работ
 
-Снимок после объединения PR #8 в `main` на commit `be24641b74959346d154eaaacddd029282800582`.
+Снимок после PR #17 на `main` commit `99caaaf83bba7d94c14f8f58afb952398dadb6ff`.
 
 ## Подтверждённое
 
-- PR #8 объединён. В main есть launcher UI, отображение provider streaming plain text и хранение app settings/API key через Keystore/DataStore с явным действием очистки ключа.
-- PR Actions run `49404264795` прошёл architecture check, compile/tests, assembleDebug и Android lint. Из него загружен debug APK artifact `16814988084`.
-- Main Actions run [`49404839062`](https://github.com/chitik1011-tech/Codex-Mobile/actions/runs/49404839062) на commit `be24641b74959346d154eaaacddd029282800582` прошёл architecture check, compile/unit tests, Android lint и assembleDebug.
-- Из main run загружен artifact `Codex-Mobile-debug`, ID `16815397219`, размер 17,272,573 bytes.
+- Репозиторий [Codex-mobile](https://github.com/chitik1011-tech/Codex-mobile) содержит Kotlin/Compose приложение, разделённые core/providers/integrations/workspace/app модули и GitHub Actions.
+- PR #17 подключил bounded sequential `AgentRuntime` к приложению и реальным workspace tools: list/read/search/write/patch/allowlisted run command. Запись/исполнение требуют подтверждения пользователя с показом аргументов; отмена работает через coroutine cancellation.
+- Проекты открываются в app-private каталоге. UI поддерживает открытие/правку/сохранение файлов и ограниченный terminal runner. Ранее сохранённый активный проект восстанавливается после перезапуска.
+- API keys и custom headers хранятся в AES/GCM через ключ AndroidKeyStore и DataStore.
+- PR run [49407016083](https://github.com/chitik1011-tech/Codex-mobile/actions/runs/49407016083) и main run [49407416258](https://github.com/chitik1011-tech/Codex-mobile/actions/runs/49407416258) прошли architecture check, compile/unit tests, Android lint и debug APK assembly.
+- Из main run загружен debug artifact `Codex-Mobile-debug`, ID `16814419395`, размер 17,280,131 bytes; его можно получить через [Actions run 49407416258](https://github.com/chitik1011-tech/Codex-mobile/actions/runs/49407416258). Artifact доступен до 2027-03-14.
+- В репозитории имеется отдельный [Security audit](https://github.com/chitik1011-tech/Codex-mobile/blob/main/SECURITY_AUDIT.md), обновлённый после интеграции Keystore и app-private Workspace.
+- Проверены README и Apache-2.0 LICENSE репозитория [openai/codex](https://github.com/openai/codex). Это CLI-проект, а не Android-приложение. Код оригинального репозитория в этой итерации не копировался.
 
 ## Оставшиеся продуктовые пробелы
 
-- Инструменты и agent runtime ещё не подключены к приложению как полный рабочий поток.
-- GitHub/MCP authentication и их сквозные вызовы не подтверждены.
-- SAF, встроенный редактор и Room для сохранения/восстановления сессий не завершены.
-- Субагенты не подключены и не проверены как работающая функция.
-- Полный набор запрошенных провайдеров/протоколов/моделей и их tool calling/reasoning/usage возможностей не завершён.
-- Установка APK и сценарии на физическом Android-устройстве не проверены.
-- Интерфейс не является подтверждённой копией Codex Desktop 1:1.
-
-## Исследование исходников
-
-Проверены README и Apache-2.0 LICENSE репозитория [openai/codex](https://github.com/openai/codex). Это CLI-проект, а не Android-приложение. Код оригинального репозитория в этой итерации не копировался. Нельзя заявлять идентичность Codex Desktop 1:1 или полную готовность продукта.
+- Agent runtime ограничен последовательными tool calls; параллельные субагенты, отдельные provider budgets и task queue отсутствуют.
+- Filesystem доступен только к app-private workspace; Android SAF tree access и экспорт не подключены.
+- Terminal исполняет только ограниченный список системных бинарников под UID приложения. Это не general Linux environment/build toolchain; наличие команд зависит от устройства.
+- GitHub/MCP authentication, OAuth/device flow и реальные app-level вызовы ещё не подключены.
+- Plugin settings существуют, но plugin execution не подключён.
+- Сессии и настройки сохраняются в DataStore; Room, checkpoints и durable resume отсутствуют.
+- Полная матрица провайдеров, моделей, протоколов, tool calling/reasoning/usage не завершена.
+- Физическая установка APK и вызовы с реальными provider credentials не проверены.
+- UI не является подтверждённой копией Codex Desktop 1:1.
 
 ## Следующие действия
 
-1. Установить main APK и пройти базовый provider/storage flow на Android-устройстве.
-2. Подключить agent runtime, инструменты, GitHub/MCP, SAF, editor, Room и субагентов сквозным образом.
-3. Закрывать gaps provider/model matrix и документировать функции, которые ещё не реализованы.
+1. Реализовать SAF, GitHub/MCP app flows и Room-backed history/checkpoints.
+2. Добавить субагентов, budgets, retries/fallbacks и отдельные approvals.
+3. Расширить provider contract tests и реализовать оставшиеся запрошенные протоколы по мере поддержки.
+4. Установить APK на устройство и проверить реальные local/API workflows.
+5. Продолжать отмечать только реально проверенные функции.
 
-В этой документационной правке сборки и тесты не запускались.

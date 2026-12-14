@@ -4,11 +4,11 @@
 
 ## Архитектурные границы
 
-- `core`: платформенно-независимые контракты сообщений, инструментов и агентного runtime.
+- `core`: платформенно-независимые контракты сообщений, инструментов и ограниченного последовательного agent runtime.
 - `providers`: адаптеры LLM API, обработка потоков, ошибок и возможностей моделей.
 - `integrations`: GitHub, MCP, плагины и сетевые инструменты; внешний контент считается недоверенным.
-- `workspace`: ограниченная работа с каталогом проекта, изменениями файлов и командами с учётом ограничений Android.
-- `app`: Compose UI, жизненный цикл, хранение сессий и настроек, разрешения Android и связывание модулей.
+- `workspace`: ограниченная работа с app-private каталогом проекта и allowlist-командами с учётом Android.
+- `app`: Compose UI, жизненный цикл, DataStore/Keystore, разрешения и связывание модулей.
 
 ## Наблюдения по оригинальному Codex
 
@@ -16,11 +16,12 @@
 
 ## Следующий этап
 
-1. Сохранять зелёный GitHub Actions на main для architecture check, compile/unit tests, Android lint и debug APK.
-2. Подключить инструменты и agent runtime в приложение, добавить GitHub/MCP authentication, SAF-проект, редактор и сохранение сессий в Room.
-3. Реализовать и проверить субагентов и полный набор провайдеров/моделей, не ограничиваясь адаптерами или настройками.
-4. Установить APK на Android-устройство и пройти реальные сценарии API, разрешений, файлов, GitHub/MCP и локальных инструментов.
+1. Добавить SAF-подключение пользовательской папки проекта, сохранение/восстановление редакторских вкладок и сессий в Room.
+2. Подключить GitHub credentials/OAuth и MCP server consent к пользовательским экранам, затем проверить реальные API-вызовы.
+3. Реализовать конфигурацию и изоляцию субагентов, добавить провайдерные тесты на streaming/tool-calling/error/usage.
+4. Расширить безопасный локальный toolchain только там, где Android предоставляет необходимые бинарники; не выдавать allowlist runner за Linux shell.
+5. Установить APK на физическое устройство и пройти реальные сценарии разрешений, API и файлов.
 
 ## Текущая проверенная точка
 
-PR #8 объединён в `main` на commit `be24641b74959346d154eaaacddd029282800582`; он добавил launcher, streaming UI, Keystore/DataStore и очистку ключа. PR run `49404264795` прошёл architecture check, compile/tests, assembleDebug и lint; из него загружен artifact `16814988084`. Затем main run [`49404839062`](https://github.com/chitik1011-tech/Codex-mobile/actions/runs/49404839062) на том же commit прошёл architecture check, compile/unit tests, Android lint и сборку; debug APK artifact `16815397219` (17,272,573 bytes) загружен из main run. Установка на устройство и функциональная эквивалентность Codex Desktop не проверены. Детали — в `TASKS.md` и `PROGRESS.md`.
+PR #17 объединён в `main` на commit `99caaaf83bba7d94c14f8f58afb952398dadb6ff`. Он подключил ограниченный последовательный AgentRuntime с реальными Workspace tools, подтверждение записи/выполнения с отображением аргументов, потоковый ответ, отмену, команды allowlist и app-private editor/files. Активный проект повторно открывается после старта приложения. PR Actions run [49407016083](https://github.com/chitik1011-tech/Codex-mobile/actions/runs/49407016083) и main run [49407416258](https://github.com/chitik1011-tech/Codex-mobile/actions/runs/49407416258) прошли architecture check, compile/unit tests, Android lint и сборку debug APK. Main artifact `Codex-Mobile-debug`, ID `16814419395`, размер 17,280,131 bytes. Установка на устройство и функциональная эквивалентность Codex Desktop не проверены. Подробности — в `TASKS.md` и `PROGRESS.md`.

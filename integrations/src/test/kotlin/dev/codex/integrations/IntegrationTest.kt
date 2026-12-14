@@ -61,6 +61,23 @@ class IntegrationTest {
         }
     }
 
+    @Test fun mcpCredentialsDoNotFollowCrossOriginRedirects() = runBlocking {
+        MockWebServer().use { configured ->
+            MockWebServer().use { redirectTarget ->
+                redirectTarget.start()
+                configured.enqueue(MockResponse().setResponseCode(302).setHeader("Location", redirectTarget.url("/capture")))
+                val client = okhttp3.OkHttpClient.Builder().followRedirects(true).followSslRedirects(true).build()
+                val server = McpServer("docs", configured.url("/mcp").toString())
+                assertThrows(IllegalStateException::class.java) {
+                    runBlocking { Mcp(server, "secret-token", client).connect { Unit } }
+                }
+                val request = configured.takeRequest()
+                assertEquals("Bearer secret-token", request.getHeader("Authorization"))
+                assertEquals(0, redirectTarget.requestCount)
+            }
+        }
+    }
+
     @Test fun mcpSessionAndSse() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(json("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}}}}""")

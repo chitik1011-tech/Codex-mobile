@@ -123,13 +123,38 @@ internal class Mcp(private val server: McpServer, private val token: String, pri
         error("MCP pagination limit exceeded")
     }
 
+/** Reject malformed arguments locally before sending them to an untrusted MCP server. */
+internal fun validateMcpArguments(schema: JsonObject, input: JsonObject) {
+    val properties = schema["properties"]?.jsonObject ?: buildJsonObject {}
+    if (schema["additionalProperties"] == JsonPrimitive(false)) {
+        require(input.keys.all { it in properties }) { "Unexpected MCP argument" }
+    }
+    schema["required"]?.jsonArray?.forEach {
+        require(it.jsonPrimitive.content in input) { "Missing MCP argument" }
+    }
+    for ((key, value) in input) {
+        val expected = properties[key]?.jsonObject?.str("type") ?: continue
+        val valid = when (expected) {
+            "string" -> value is JsonPrimitive && value.isString
+            "boolean" -> value == JsonPrimitive(true) || value == JsonPrimitive(false)
+            "number" -> value is JsonPrimitive && !value.isString && value.content.toDoubleOrNull() != null
+            "integer" -> value is JsonPrimitive && !value.isString && value.content.toLongOrNull() != null
+            "object" -> value is JsonObject
+            "array" -> value is JsonArray
+            "null" -> value == JsonNull
+            else -> true // Unknown JSON Schema types remain server-defined.
+        }
+        require(valid) { "Invalid MCP argument type: $key" }
+    }
+}
+
     suspend fun call(name: String, args: JsonObject): String {
         require(name in server.allowedTools) { "MCP tool disabled" }
         val schema = checkNotNull(schemas()[name]) { "Tool no longer advertised" }
         if (args["describe"] == JsonPrimitive(true)) return schema.toString()
         val input = args["arguments"]?.jsonObject ?: buildJsonObject {}
         require(input.toString().length <= 65536)
-        schema["required"]?.jsonArray?.forEach { require(it.jsonPrimitive.content in input) { "Missing MCP argument" } }
+        validateMcpArguments(schema, input)
         val result = rpc("tools/call", buildJsonObject { put("name", name); put("arguments", input) })
         check(result["isError"] != JsonPrimitive(true)) { "MCP tool returned an error" }
         return buildString {

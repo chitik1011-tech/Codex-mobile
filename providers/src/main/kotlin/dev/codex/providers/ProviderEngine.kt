@@ -30,29 +30,39 @@ class ProviderEngine(
         }.build()
     }
 
-    suspend fun models(): List<String> {
+    suspend fun models(): List<String> = catalog().map { it.id }
+
+    suspend fun catalog(): List<DiscoveredModel> = withContext(Dispatchers.IO) {
         profile.validate(requireModel = false)
-        val models = linkedSetOf<String>()
+        val models = sortedMapOf<String, DiscoveredModel>()
         val base = profile.path("models")
         var url = base
         val seen = mutableSetOf<String>()
         repeat(32) {
             val page = send(url) { parseObject(it.bounded()) }
-            check(page["data"] != null || page["models"] != null) { "Unexpected model list" }
-            page.list("data").mapNotNullTo(models) { it.text("id") }
-            page.list("models").mapNotNullTo(models) { it.text("name")?.removePrefix("models/") }
+            check(page["data"] is kotlinx.serialization.json.JsonArray || page["models"] is kotlinx.serialization.json.JsonArray) { "Unexpected model list" }
+            for (field in listOf("data", "models")) {
+                for (entry in page.list(field)) {
+                    val model = profile.discover(entry, field == "models") ?: continue
+                    models[model.id] = model
+                    check(models.size <= 20_000) { "Provider catalog exceeds model limit" }
+                }
+            }
             val cursor = when (profile.protocol) {
                 Protocol.GEMINI -> "pageToken" to page.text("nextPageToken")
                 Protocol.ANTHROPIC -> "after_id" to page.text("last_id")?.takeIf { page.text("has_more") == "true" }
                 else -> null
-            } ?: return models.sorted()
-            val token = cursor.second?.takeIf { it.isNotBlank() && seen.add(it) } ?: return models.sorted()
+            } ?: return@withContext models.values.toList()
+            val token = cursor.second?.takeIf { it.isNotBlank() && seen.add(it) } ?: return@withContext models.values.toList()
             url = base.newBuilder().addQueryParameter(cursor.first, token).build()
         }
-        return models.sorted()
+        return@withContext models.values.toList()
     }
 
-    override suspend fun complete(messages: List<Message>, tools: List<ToolSpec>, onText: suspend (String) -> Unit): Reply {
+    override suspend fun complete(messages: List<Message>, tools: List<ToolSpec>, onText: suspend (String) -> Unit): Reply =
+        withContext(Dispatchers.IO) { generate(messages, tools, onText) }
+
+    private suspend fun generate(messages: List<Message>, tools: List<ToolSpec>, onText: suspend (String) -> Unit): Reply {
         profile.validate()
         for (m in messages) m.image?.let {
             require(profile.images && m.role == "user" && it.length <= LIMIT &&
@@ -61,6 +71,8 @@ class ProviderEngine(
         val input = if (profile.structured) listOf(Message("system", "Respond with a JSON object.")) + messages else messages
         val available = if (profile.tools) tools else emptyList()
         suspend fun attempt(p: ProviderProfile): Reply {
+            p.validate()
+            if (available.isNotEmpty()) p.requireToolSupport()
             val adapter = p.adapter
             val body = adapter.body(p, input, available)
             return send(adapter.url(p), body) { response ->
@@ -93,7 +105,7 @@ class ProviderEngine(
             val fallback = profile.fallback.trim()
             if (fallback.isEmpty() || fallback == profile.model || (e.status !in setOf(404, 408, 429) && e.status !in 500..599)) throw e
             currentCoroutineContext().ensureActive()
-            attempt(profile.copy(model = fallback))
+            attempt(profile.selectModel(fallback))
         }
     }
 
@@ -147,8 +159,10 @@ private suspend fun ResponseBody.events(receive: suspend (String) -> Boolean) {
     var remaining = LIMIT
     while (!source().exhausted()) {
         currentCoroutineContext().ensureActive()
-        val line = source().readUtf8LineStrict(remaining)
-        remaining -= line.length + 1
+        val end = source().indexOf('\n'.code.toByte(), 0, remaining)
+        check(end >= 0) { "Provider stream too large or truncated" }
+        val line = source().readUtf8LineStrict(end)
+        remaining -= end + 1
         check(remaining >= 0) { "Provider stream too large" }
         if (line.isEmpty() && row.isNotEmpty()) {
             if (!receive(row.toString())) return

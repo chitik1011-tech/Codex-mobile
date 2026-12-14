@@ -15,14 +15,17 @@ private fun Message.content(responses: Boolean): JsonElement = if (image == null
 internal object ChatCompletions : ProtocolAdapter {
     override fun url(profile: ProviderProfile) = profile.path("chat/completions")
     override fun body(profile: ProviderProfile, messages: List<Message>, tools: List<ToolSpec>) = with(profile) {
-        val openAI = endpoint().host == "api.openai.com"
+        val openAI = host == "api.openai.com" || azure
+        val router = host == "openrouter.ai"
         json(
             "model" to model,
             "stream" to streaming,
             "stream_options" to if (streaming && openAI) json("include_usage" to true) else null,
             "temperature" to temperature,
             (if (openAI) "max_completion_tokens" else "max_tokens") to maxOutput,
-            "reasoning_effort" to reasoning(),
+            "reasoning_effort" to if (router) null else reasoning(),
+            "reasoning" to if (router) reasoning()?.let { json("effort" to it) } else null,
+            "service_tier" to speed.takeUnless { it == "default" },
             "response_format" to if (structured) json("type" to "json_object") else null,
             "messages" to JsonArray(messages.map { m ->
                 json("role" to m.role, "content" to m.content(false), "tool_call_id" to m.callId,
@@ -51,6 +54,7 @@ internal object ChatCompletions : ProtocolAdapter {
         text.append(msg.text("content") ?: msg.text("refusal").orEmpty())
         msg.list("tool_calls").forEachIndexed { index, call ->
             val part = partial(call.num("index") ?: index)
+            part.requireArguments = true
             call.text("id")?.let { part.id = it }
             val function = call.obj("function") ?: return@forEachIndexed
             part.name += function.text("name").orEmpty()
@@ -65,8 +69,10 @@ internal object Responses : ProtocolAdapter {
         json(
             "model" to model, "store" to false, "stream" to streaming, "temperature" to temperature,
             "max_output_tokens" to maxOutput,
+            "service_tier" to speed.takeUnless { it == "default" },
             "reasoning" to reasoning()?.let { json("effort" to it) },
-            "include" to JsonArray(listOf(JsonPrimitive("reasoning.encrypted_content"))),
+            "include" to if (host == "api.openai.com" || azure || reasoning() != null)
+                JsonArray(listOf(JsonPrimitive("reasoning.encrypted_content"))) else null,
             "text" to if (structured) json("format" to json("type" to "json_object")) else null,
             "input" to buildJsonArray {
                 messages.forEach { m ->
@@ -112,7 +118,9 @@ internal object Responses : ProtocolAdapter {
                     output.text.append(it.text("text") ?: it.text("refusal").orEmpty())
                 }
                 "function_call" -> output.partial().apply {
-                    id = item.text("call_id")
+                    check(item.text("status") in setOf(null, "completed")) { "Incomplete function call" }
+                    requireArguments = true
+                    id = item.text("call_id")?.takeIf { it.isNotBlank() } ?: error("Missing function call ID")
                     name = item.text("name").orEmpty()
                     args.append(item.text("arguments").orEmpty())
                     signature = reasoning

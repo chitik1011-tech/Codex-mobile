@@ -65,6 +65,7 @@ internal class Output {
         var name = ""
         val args = StringBuilder()
         var signature: String? = null
+        var requireArguments: Boolean = false
     }
     private val calls = sortedMapOf<Int, Partial>()
     val text = StringBuilder()
@@ -92,6 +93,7 @@ internal class Output {
         check(text.isNotEmpty() || calls.isNotEmpty()) { "Provider returned no text or tool calls" }
         val finished = calls.values.map { part ->
             require(tools.any { it.name == part.name }) { "Model requested an unavailable tool" }
+            require(!part.requireArguments || part.args.isNotBlank()) { "Missing function arguments" }
             val arguments = if (part.args.isEmpty()) json() else parseObject(part.args.toString())
             CallSpec(part.id?.takeIf(String::isNotBlank) ?: "call_" + java.util.UUID.randomUUID(), part.name, arguments, part.signature)
         }

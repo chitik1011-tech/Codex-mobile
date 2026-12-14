@@ -235,35 +235,59 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun performRequest(threadId: String, profile: ProviderProfile, messages: List<Message>) {
         try {
+            val workspace = activeWorkspace ?: error("Select a project before using the coding agent.")
             val secret = credentialsFor(profile)
-            val reply = ProviderEngine(profile, secret?.apiKey.orEmpty(), secret?.headers.orEmpty())
-                .complete(messages, emptyList()) { delta ->
-                    mutableState.update { current ->
-                        if (current.threadId == threadId) current.copy(stream = current.stream + delta, status = "Receiving response")
-                        else current
+            val model = ProviderEngine(profile, secret?.apiKey.orEmpty(), secret?.headers.orEmpty())
+            val history = messages.dropLast(1)
+            val prompt = messages.lastOrNull()?.takeIf { it.role == "user" }?.text ?: error("Missing user prompt.")
+            val result = AgentRuntime(
+                model = model,
+                tools = workspace.tools(),
+                policy = AgentPolicy(authorize = { spec, args -> authorizeTool(threadId, spec, args.toString()) }),
+                onEvent = { event ->
+                    when (event) {
+                        is AgentEvent.Text -> mutableState.update { s -> if (s.threadId == threadId) s.copy(stream = s.stream + event.delta, status = "Receiving response") else s }
+                        is AgentEvent.ToolStarted -> mutableState.update { s -> if (s.threadId == threadId) s.copy(status = "Running " + event.name) else s }
+                        is AgentEvent.ToolFinished -> mutableState.update { s -> if (s.threadId == threadId) s.copy(status = "Finished " + event.name) else s }
+                        is AgentEvent.Completed -> mutableState.update { s -> if (s.threadId == threadId) s.copy(status = "Completed") else s }
                     }
                 }
-            val updatedMessages = (messages + reply.message).takeLast(32)
+            ).run(prompt, history)
+            val updatedMessages = result.messages.takeLast(64)
             threadMessages[threadId] = updatedMessages
-            updateThreadMessages(threadId, updatedMessages, reply.inputTokens + reply.outputTokens)
+            updateThreadMessages(threadId, updatedMessages, 0)
+            mutableState.update { s -> if (s.threadId == threadId) s.copy(files = workspace.files()) else s }
             persist()
         } catch (e: CancellationException) {
-            mutableState.update { current ->
-                if (current.threadId == threadId) current.copy(status = "Cancelled", notice = "The provider request was cancelled.")
-                else current
-            }
+            pendingApproval?.cancel()
+            pendingApproval = null
+            mutableState.update { s -> if (s.threadId == threadId) s.copy(approval = null, status = "Cancelled", notice = "Agent task cancelled.") else s }
             throw e
         } catch (e: Exception) {
-            mutableState.update { current ->
-                if (current.threadId == threadId) current.copy(notice = safeMessage(e, "Provider request failed. Check URL, credentials, model ID, and connectivity."))
-                else current
-            }
+            mutableState.update { s -> if (s.threadId == threadId) s.copy(approval = null, notice = safeMessage(e, "Agent task failed.")) else s }
         } finally {
-            mutableState.update { current ->
-                if (current.threadId == threadId) current.copy(busy = false, stream = "", status = if (current.status == "Cancelled") "Cancelled" else "")
-                else current.copy(busy = false)
-            }
+            pendingApproval = null
+            mutableState.update { s -> if (s.threadId == threadId) s.copy(busy = false, approval = null, stream = "", status = if (s.status == "Cancelled") "Cancelled" else "") else s.copy(busy = false) }
             requestJob = null
+        }
+    }
+
+    private suspend fun authorizeTool(threadId: String, spec: dev.codex.core.ToolSpec, arguments: String): Boolean {
+        if (spec.risk == Risk.READ) return true
+        if (mutableState.value.permission == Permission.READ_ONLY) return false
+        val answer = CompletableDeferred<Boolean>()
+        pendingApproval = answer
+        mutableState.update { s ->
+            if (s.threadId == threadId) s.copy(
+                approval = dev.codex.mobile.ui.Approval(spec.name, spec.risk, arguments),
+                status = "Waiting for approval"
+            ) else s
+        }
+        return try {
+            withTimeout(5 * 60 * 1000L) { answer.await() }
+        } finally {
+            if (pendingApproval === answer) pendingApproval = null
+            mutableState.update { s -> if (s.threadId == threadId) s.copy(approval = null) else s }
         }
     }
 

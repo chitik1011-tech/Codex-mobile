@@ -61,7 +61,7 @@ internal val mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.s
 @Composable internal fun Glyph(icon: ImageVector, label: String, selected: Boolean = false, onClick: () -> Unit) {
     val modifier = Modifier.size(40.dp).clip(compact).background(if (selected) palette.primaryContainer else Color.Transparent)
         .semantics { contentDescription = label; if (selected) stateDescription = "Selected" }
-    IconButton(onClick, modifier) { Icon(icon, label, Modifier.size(20.dp), tint = if (selected) palette.primary else palette.secondary) }
+    IconButton(onClick, modifier) { Icon(icon, null, Modifier.size(20.dp), tint = if (selected) palette.primary else palette.secondary) }
 }
 
 @Composable internal fun Label(text: String, modifier: Modifier = Modifier) = Text(text, modifier, color = palette.secondary, style = MaterialTheme.typography.bodySmall)
@@ -84,8 +84,17 @@ internal val mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.s
             Text(value, Modifier.widthIn(max = 176.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = palette.secondary)
         }
-        DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 380.dp)) {
-            options.distinct().forEach { name -> DropdownMenuItem(text = { Text(name, fontSize = 14.sp) }, onClick = { expanded = false; onPick(name) }) }
+        DropdownMenu(expanded, { expanded = false }, modifier = Modifier.width(240.dp).heightIn(max = 380.dp),
+            shape = RoundedCornerShape(14.dp), containerColor = palette.surfaceContainerHigh,
+            border = BorderStroke(1.dp, palette.outlineVariant), shadowElevation = 8.dp) {
+            options.distinct().forEach { name ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp).clip(compact)
+                    .clickable { expanded = false; onPick(name) }.heightIn(min = 40.dp).padding(horizontal = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, Modifier.weight(1f), fontSize = 14.sp)
+                    if (value == name) Icon(Icons.Outlined.Check, "Selected", Modifier.size(17.dp))
+                }
+            }
         }
     }
 }

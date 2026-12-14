@@ -63,7 +63,18 @@ class CodexScreenshotTest {
     @Test fun sidebar() = open("Toggle sidebar", "toggle-sidebar")
     @Test fun attachments() = open("Add", "add")
     @Test fun permissions() = open("Permissions", "permissions")
-    @Test fun model() = open("Model and effort", "model")
+    @Test fun model() = open("Model picker", "model")
+    private fun picker(label: String, name: String) {
+        render()
+        compose.onNodeWithContentDescription("Model picker").performClick()
+        compose.onNodeWithText(label).performClick()
+        capture(name)
+    }
+
+    @Test fun models() = picker("Model", "models")
+    @Test fun effort() = picker("Reasoning effort", "effort")
+    @Test fun speed() = picker("Speed", "speed")
+    @Test fun advanced() = picker("Advanced", "advanced")
     @Test fun files() = open("Files", "files")
     @Test fun review() = open("Review", "review")
     @Test fun terminal() = open("Terminal", "terminal")

@@ -16,9 +16,10 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify, tests, and unsigned release
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 35
+    outputs:
+      summary: ${{ steps.diagnostics.outputs.summary }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,77 +29,114 @@ jobs:
           java-version: '17'
           distribution: temurin
       - uses: gradle/actions/setup-gradle@v4
-      - name: Architecture checks
-        run: ./gradlew checkArchitecture :app:dependencies --configuration debugRuntimeClasspath --console=plain
-      - name: Unit tests and debug build
-        run: ./gradlew :app:testDebugUnitTest :core:test :workspace:test :providers:test :integrations:test :app:assembleDebug --continue --console=plain
-      - name: Android lint and unsigned release build
-        run: ./gradlew :app:lintDebug :app:assembleRelease --continue --console=plain
-      - name: Instrumentation APK
-        run: ./gradlew :app:assembleDebugAndroidTest --console=plain
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+      - name: Check module boundaries and dependency versions
+        shell: bash
+        run: ./gradlew checkArchitecture :app:dependencies --configuration debugRuntimeClasspath --console=plain 2>&1 | tee "$RUNNER_TEMP/verify.log"
+      - name: Compile and test
+        shell: bash
+        run: |
+          ./gradlew :app:testDebugUnitTest :core:test :workspace:test :providers:test :integrations:test :app:assembleDebug :app:assembleDebugAndroidTest --continue --console=plain 2>&1 | tee "$RUNNER_TEMP/verify.log"
+      - uses: actions/upload-artifact@v4
         with:
           name: Codex-Mobile-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-      - name: Upload unsigned release APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instrumentation
+          path: app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+      - name: Android lint
+        shell: bash
+        run: ./gradlew :app:lintDebug :app:assembleRelease --continue --console=plain 2>&1 | tee -a "$RUNNER_TEMP/verify.log"
+      - name: Extract failing source locations for the checks list
+        id: diagnostics
+        if: failure()
+        shell: python
+        run: |
+          import os, pathlib, re
+          log = pathlib.Path(os.environ['RUNNER_TEMP'], 'verify.log')
+          locations = []
+          for line in (log.read_text(errors='replace').splitlines() if log.exists() else []):
+              if line.startswith(('e: ', 'error: ')) or ' Error: ' in line:
+                  match = re.search(r'([a-zA-Z0-9_]+\.(?:kt|kts|java|xml):[0-9]+)(?::[0-9]+)?:? (.*)', line)
+                  if match:
+                      reason = re.match(r'[a-zA-Z ]{1,36}', match[2])
+                      message = match[1] + (' ' + reason[0].strip() if reason else '')
+                      symbol = re.match(r"Unresolved reference[: ]+['`]?([a-zA-Z_][a-zA-Z0-9_]{0,19})\b", match[2])
+                      if symbol:
+                          message += ' ' + symbol[1]
+                      locations.append(message)
+              failed = re.match(r'([.\w]+ > [\w ]+) FAILED$', line)
+              if failed:
+                  locations.append(failed[1].split('.')[-1])
+              if line.startswith('> Task ') and line.endswith(' FAILED'):
+                  locations.append(line.split()[2])
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print('summary=' + (', '.join(dict.fromkeys(locations))[:210] or 'See Gradle logs'), file=out)
+      - uses: actions/upload-artifact@v4
         with:
           name: Codex-Mobile-release-unsigned
           path: app/build/outputs/apk/release/*-unsigned.apk
           if-no-files-found: error
-      - name: Upload reports
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: Codex-Mobile-verify-reports
+          name: reports
           path: '**/build/reports/'
-          if-no-files-found: warn
-
+  diagnostics:
+    needs: verify
+    if: failure() && needs.verify.result == 'failure'
+    name: Build diagnostics · ${{ needs.verify.outputs.summary }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: echo 'See verify logs and reports artifact for details.'
   screenshots:
-    name: Android screenshots (phone and tablet)
+    name: Android screenshots · ${{ matrix.device }}
     needs: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        profile: [Pixel_2, Pixel_C]
+        include:
+          - device: phone
+            size: 1080x2220
+            density: 440
+          - device: tablet
+            size: 1600x2560
+            density: 320
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/download-artifact@v4
         with:
-          java-version: '17'
-          distribution: temurin
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Run Compose UI tests and capture light/dark portrait/landscape states
-        uses: ReactiveCircus/android-emulator-runner@v2.38.0
+          name: Codex-Mobile-debug
+          path: apks
+      - uses: actions/download-artifact@v4
+        with:
+          name: instrumentation
+          path: apks
+      - name: Allow emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run UI tests and capture PNGs
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
-          target: google_apis
           arch: x86_64
-          profile: ${{ matrix.profile }}
-          force-avd-creation: true
+          target: google_apis
           disable-animations: true
-          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
-          script: |
-            set -o pipefail
-            mkdir -p artifacts/screenshots
-            ./gradlew :app:connectedDebugAndroidTest --console=plain 2>&1 | tee artifacts/instrumentation.log
-            result=${PIPESTATUS[0]}
-            adb pull /sdcard/Download/codex-screenshots artifacts/screenshots/ || true
-            exit ${result}
-      - name: Upload screenshots and instrumentation logs
+          script: bash ci/capture.sh ${{ matrix.size }} ${{ matrix.density }}
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: Codex-Mobile-screenshots-${{ matrix.profile }}
-          path: |
-            artifacts/screenshots/
-            artifacts/instrumentation.log
+          name: Codex-Mobile-screenshots-${{ matrix.device }}
+          path: artifacts/
           if-no-files-found: warn
 
   release:

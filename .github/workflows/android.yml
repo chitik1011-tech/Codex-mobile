@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 35
     outputs:
       summary: ${{ steps.diagnostics.outputs.summary }}
+      debug: ${{ steps.debug_apk.outputs.artifact-url }}
+      unsigned: ${{ steps.unsigned_apk.outputs.artifact-url }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,6 +39,7 @@ jobs:
         run: |
           ./gradlew :app:testDebugUnitTest :core:test :workspace:test :providers:test :integrations:test :app:assembleDebug :app:assembleDebugAndroidTest --continue --console=plain 2>&1 | tee "$RUNNER_TEMP/verify.log"
       - uses: actions/upload-artifact@v4
+        id: debug_apk
         with:
           name: Codex-Mobile-debug
           path: app/build/outputs/apk/debug/*.apk
@@ -75,6 +78,7 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               print('summary=' + (', '.join(dict.fromkeys(locations))[:210] or 'See Gradle logs'), file=out)
       - uses: actions/upload-artifact@v4
+        id: unsigned_apk
         with:
           name: Codex-Mobile-release-unsigned
           path: app/build/outputs/apk/release/*-unsigned.apk
@@ -97,6 +101,9 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      phone: ${{ steps.summary.outputs.phone }}
+      tablet: ${{ steps.summary.outputs.tablet }}
     strategy:
       fail-fast: false
       matrix:
@@ -134,10 +141,53 @@ jobs:
           script: bash ci/capture.sh ${{ matrix.size }} ${{ matrix.density }}
       - uses: actions/upload-artifact@v4
         if: always()
+        id: captures
         with:
           name: Codex-Mobile-screenshots-${{ matrix.device }}
           path: artifacts/
           if-no-files-found: warn
+
+      - name: Report capture totals and failing test names
+        id: summary
+        if: always()
+        shell: python
+        env:
+          DEVICE: ${{ matrix.device }}
+          ARTIFACT: ${{ steps.captures.outputs.artifact-url }}
+        run: |
+          import os, pathlib, re
+          root = pathlib.Path('artifacts')
+          count = sum(1 for file in root.glob('*.png') if file.stat().st_size > 0)
+          errors = []
+          if (root / "failed.log").exists():
+              errors.extend(re.findall(r"Failure on line \d+", (root / "failed.log").read_text()))
+          for log in sorted(root.glob('test-*.log')):
+              text = log.read_text(errors='replace')
+              for test in re.findall(r'(?m)^\d+\) (\w+)\(dev\.codex\.mobile\.CodexScreenshotTest\)', text):
+                  errors.append(test)
+              errors.extend(re.findall(r"CodexScreenshotTest.kt:\d+", text)[:2])
+              for kind in re.findall(r'(?m)^[a-zA-Z0-9_.]+\.(\w+(?:Error|Exception)):', text):
+                  errors.append(kind)
+          detail = ','.join(dict.fromkeys(errors))[:80]
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print(f"{os.environ['DEVICE']}={count} PNG {detail} {os.environ['ARTIFACT']}", file=out)
+
+  packages:
+    name: Debug · ${{ needs.verify.outputs.debug }} · Unsigned · ${{ needs.verify.outputs.unsigned }}
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: echo 'The debug APK is installable. Production releases require signing.'
+
+  gallery:
+    name: Phone · ${{ needs.screenshots.outputs.phone }} · Tablet · ${{ needs.screenshots.outputs.tablet }}
+    if: always() && !cancelled() && needs.screenshots.result != 'skipped'
+    needs: screenshots
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: echo 'The screenshots artifacts include instrumentation logs.'
 
   release:
     name: Signed release

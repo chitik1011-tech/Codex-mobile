@@ -1,19 +1,24 @@
 name: Android
+
 on:
   pull_request:
   workflow_dispatch:
   push:
     branches: [main]
     tags: ['v*']
+
 permissions:
   contents: read
+
 concurrency:
   group: android-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
 jobs:
   verify:
+    name: Verify, tests, and unsigned release
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,25 +28,83 @@ jobs:
           java-version: '17'
           distribution: temurin
       - uses: gradle/actions/setup-gradle@v4
-      - name: Check module boundaries and dependency versions
-        run: ./gradlew checkArchitecture :app:dependencies --configuration debugRuntimeClasspath
-      - name: Compile and test
-        run: ./gradlew :app:testDebugUnitTest :core:test :workspace:test :providers:test :integrations:test :app:assembleDebug --continue
-      - name: Android lint
-        run: ./gradlew :app:lintDebug
-      - uses: actions/upload-artifact@v4
+      - name: Architecture checks
+        run: ./gradlew checkArchitecture :app:dependencies --configuration debugRuntimeClasspath --console=plain
+      - name: Unit tests and debug build
+        run: ./gradlew :app:testDebugUnitTest :core:test :workspace:test :providers:test :integrations:test :app:assembleDebug --continue --console=plain
+      - name: Android lint and unsigned release build
+        run: ./gradlew :app:lintDebug :app:assembleRelease --continue --console=plain
+      - name: Instrumentation APK
+        run: ./gradlew :app:assembleDebugAndroidTest --console=plain
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
         with:
           name: Codex-Mobile-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - name: Upload unsigned release APK
+        uses: actions/upload-artifact@v4
         with:
-          name: reports
+          name: Codex-Mobile-release-unsigned
+          path: app/build/outputs/apk/release/*-unsigned.apk
+          if-no-files-found: error
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Codex-Mobile-verify-reports
           path: '**/build/reports/'
-  release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+          if-no-files-found: warn
+
+  screenshots:
+    name: Android screenshots (phone and tablet)
     needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [Pixel_2, Pixel_C]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run Compose UI tests and capture light/dark portrait/landscape states
+        uses: ReactiveCircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          force-avd-creation: true
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          script: |
+            set -o pipefail
+            mkdir -p artifacts/screenshots
+            ./gradlew :app:connectedDebugAndroidTest --console=plain 2>&1 | tee artifacts/instrumentation.log
+            result=${PIPESTATUS[0]}
+            adb pull /sdcard/Download/codex-screenshots artifacts/screenshots/ || true
+            exit ${result}
+      - name: Upload screenshots and instrumentation logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Codex-Mobile-screenshots-${{ matrix.profile }}
+          path: |
+            artifacts/screenshots/
+            artifacts/instrumentation.log
+          if-no-files-found: warn
+
+  release:
+    name: Signed release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [verify, screenshots]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -54,7 +117,7 @@ jobs:
           java-version: '17'
           distribution: temurin
       - uses: gradle/actions/setup-gradle@v4
-      - name: Sign release APK
+      - name: Assemble signed release APK
         env:
           KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -62,11 +125,11 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -eu
+          test -n "$KEYSTORE"
           export SIGNING_FILE="$RUNNER_TEMP/release.jks"
           trap 'rm -f "$SIGNING_FILE"' EXIT
-          test -n "$KEYSTORE"
           printf '%s' "$KEYSTORE" | base64 --decode > "$SIGNING_FILE"
-          ./gradlew :app:assembleRelease --no-daemon
+          ./gradlew :app:assembleRelease --no-daemon --console=plain
       - name: Publish signed APK
         env:
           GH_TOKEN: ${{ github.token }}

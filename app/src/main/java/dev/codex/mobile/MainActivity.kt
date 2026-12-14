@@ -309,11 +309,68 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun selectProject(name: String) {
         val projectName = name.trim()
         if (projectName.isEmpty()) { unavailable("Choose a project name."); return }
-        mutableState.update { current ->
-            current.copy(project = projectName, projects = (current.projects + projectName).distinct(),
-                notice = "Selected '" + projectName + "' for this session. No device folder was opened or created.")
-        }
-        persist()
+        try {
+            val root = ProjectWorkspacePaths.root(getApplication<Application>().filesDir, projectName)
+            val workspace = Workspace(root)
+            activeWorkspace = workspace
+            mutableState.update { current ->
+                current.copy(
+                    project = projectName,
+                    projects = (current.projects + projectName).distinct(),
+                    files = workspace.files(),
+                    tabs = emptyList(),
+                    activePath = "",
+                    cwd = ".",
+                    notice = "Opened app-private project storage. SAF folder import, GitHub, and MCP are not connected."
+                )
+            }
+            persist()
+        } catch (e: Exception) { unavailable(safeMessage(e, "Could not open project workspace.")) }
+    }
+
+    private suspend fun refreshWorkspace() {
+        val workspace = activeWorkspace ?: run { unavailable("Select a project first."); return }
+        try {
+            val files = workspace.files()
+            mutableState.update { it.copy(files = files, notice = "Refreshed " + files.size + " local project files. SAF import is not connected.") }
+        } catch (e: Exception) { unavailable(safeMessage(e, "Could not refresh project files.")) }
+    }
+
+    private suspend fun openFile(path: String) {
+        val workspace = activeWorkspace ?: run { unavailable("Select a project before opening files."); return }
+        try {
+            val file = workspace.resolve(path)
+            require(!file.isDirectory) { "Choose a file, not a directory." }
+            val existing = mutableState.value.tabs.firstOrNull { it.path == path }
+            val text = existing?.text ?: if (file.exists()) workspace.read(path) else ""
+            mutableState.update { s ->
+                val tabs = if (existing != null) s.tabs else s.tabs + dev.codex.mobile.ui.EditorTab(path, text)
+                s.copy(tabs = tabs, activePath = path, notice = if (file.exists()) "" else "New file buffer. Save writes inside this app-private workspace.")
+            }
+        } catch (e: Exception) { unavailable(safeMessage(e, "Could not open project file.")) }
+    }
+
+    private fun editFile(path: String, text: String) {
+        if (activeWorkspace == null) { unavailable("Select a project before editing."); return }
+        mutableState.update { s -> s.copy(tabs = s.tabs.map { if (it.path == path) it.copy(text = text, dirty = true) else it }) }
+    }
+
+    private suspend fun saveFile(path: String) {
+        val workspace = activeWorkspace ?: run { unavailable("Select a project before saving."); return }
+        val tab = mutableState.value.tabs.firstOrNull { it.path == path } ?: run { unavailable("Open the file before saving."); return }
+        try {
+            workspace.write(path, tab.text)
+            val files = workspace.files()
+            mutableState.update { s -> s.copy(tabs = s.tabs.map { if (it.path == path) it.copy(dirty = false) else it }, files = files, notice = "Saved in app-private project storage.") }
+        } catch (e: Exception) { unavailable(safeMessage(e, "Could not save project file.")) }
+    }
+
+    private suspend fun runCommand(command: String) {
+        val workspace = activeWorkspace ?: run { unavailable("Select a project first."); return }
+        try {
+            val (cwd, output) = workspace.command(command, mutableState.value.cwd)
+            mutableState.update { s -> s.copy(cwd = cwd, terminal = (s.terminal + ("$ " + command) + output).takeLast(100), notice = "Restricted system-command allowlist only; arbitrary shell, scripts, and Git are unavailable.") }
+        } catch (e: Exception) { unavailable(safeMessage(e, "Command was not run.")) }
     }
 
     private suspend fun selectThread(id: String) {

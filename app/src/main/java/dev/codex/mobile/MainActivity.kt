@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class MobileApplication : Application()
 
@@ -55,6 +57,7 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
     val state = mutableState.asStateFlow()
 
     private val ready = CompletableDeferred<Unit>()
+    private val actionMutex = Mutex()
     private var threadMessages: MutableMap<String, List<Message>> = mutableMapOf()
     private var hiddenPresetNames: List<String> = emptyList()
     private var requestJob: Job? = null
@@ -74,7 +77,7 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
     fun dispatch(action: Action) {
         viewModelScope.launch {
             ready.await()
-            handle(action)
+            actionMutex.withLock { handle(action) }
         }
     }
 

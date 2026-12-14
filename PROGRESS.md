@@ -4,10 +4,10 @@
 
 ## Подтверждённое
 
-- PR #8 объединён. В main теперь есть launcher UI, отображение provider streaming plain text и хранение app settings/API key через Keystore/DataStore с явным действием очистки ключа.
-- PR Actions run `49404264795` прошёл architecture check, compile/tests, assembleDebug и Android lint.
-- Из этого PR run загружен debug APK artifact `16814988084`.
-- Новый workflow после push на main ещё ожидает завершения. Успешный PR run и его artifact не подтверждают полный CI или artifact на main.
+- PR #8 объединён. В main есть launcher UI, отображение provider streaming plain text и хранение app settings/API key через Keystore/DataStore с явным действием очистки ключа.
+- PR Actions run `49404264795` прошёл architecture check, compile/tests, assembleDebug и Android lint. Из него загружен debug APK artifact `16814988084`.
+- Main Actions run [`49404839062`](https://github.com/chitik1011-tech/Codex-Mobile/actions/runs/49404839062) на commit `be24641b74959346d154eaaacddd029282800582` прошёл architecture check, compile/unit tests, Android lint и assembleDebug.
+- Из main run загружен artifact `Codex-Mobile-debug`, ID `16815397219`, размер 17,272,573 bytes.
 
 ## Оставшиеся продуктовые пробелы
 
@@ -25,9 +25,8 @@
 
 ## Следующие действия
 
-1. Дождаться push-to-main Actions и зафиксировать все статусы и main APK artifact.
-2. Установить APK на Android-устройство и пройти базовый provider/storage flow.
-3. Подключить agent runtime, инструменты, GitHub/MCP, SAF, editor, Room и субагентов сквозным образом.
-4. Закрывать gaps provider/model matrix и документировать функции, которые ещё не реализованы.
+1. Установить main APK и пройти базовый provider/storage flow на Android-устройстве.
+2. Подключить agent runtime, инструменты, GitHub/MCP, SAF, editor, Room и субагентов сквозным образом.
+3. Закрывать gaps provider/model matrix и документировать функции, которые ещё не реализованы.
 
 В этой документационной правке сборки и тесты не запускались.

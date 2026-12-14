@@ -35,6 +35,8 @@ internal class Terminal(private val workspace: Workspace) {
     suspend fun execute(command: String, cwd: String): Pair<String, String> {
         val dir = workspace.resolve(cwd)
         require(dir.isDirectory) { "Missing working directory" }
+        // Report the directory actually used after confinement and normalization.
+        val actualCwd = dir.relativeTo(root).path.ifEmpty { "." }
         val parts = words(command)
         val name = parts.first()
         val args = parts.drop(1)
@@ -51,7 +53,7 @@ internal class Terminal(private val workspace: Workspace) {
             return f.path
         }
         val actual = when (name) {
-            "help" -> return cwd to (commands.joinToString("  ") + "\nwc [-l|-c|-w] file\nhead|tail [-n number] file\ngrep literal file\ndiff file file\nls [directory]")
+            "help" -> return actualCwd to (commands.joinToString("  ") + "\nwc [-l|-c|-w] file\nhead|tail [-n number] file\ngrep literal file\ndiff file file\nls [directory]")
             "cd" -> {
                 require(args.size <= 1)
                 val next = args.firstOrNull()?.let(::target) ?: root
@@ -107,7 +109,7 @@ internal class Terminal(private val workspace: Workspace) {
                 }
             }
             val result = output.toString("UTF-8").replace(root.path, ".").trimEnd()
-            return cwd to "$result\n[exit ${process.exitValue()}]"
+            return actualCwd to "$result\n[exit ${process.exitValue()}]"
         } finally {
             if (process.isAlive) process.destroyForcibly()
         }

@@ -97,6 +97,7 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
             Action.PickImage -> unavailable("Image input is not connected.")
             Action.RemoveImage -> mutableState.update { it.copy(imageAttached = false) }
             is Action.SaveProfile -> saveProfile(action.profile, action.key, action.headers)
+            is Action.ClearProviderKey -> clearProviderKey(action.name)
             is Action.Select -> selectProfile(action.profile)
             is Action.DeleteProfile -> deleteProfile(action.name)
             Action.LoadModels -> fetchModels()
@@ -135,6 +136,15 @@ class CodexViewModel(application: Application) : AndroidViewModel(application) {
             mutableState.update { it.copy(notice = "Provider profile saved. Credentials are encrypted with Android Keystore.") }
         } catch (e: Exception) {
             mutableState.update { it.copy(notice = safeMessage(e, "Could not save this provider profile.")) }
+        }
+    }
+
+    private suspend fun clearProviderKey(profileName: String) {
+        try {
+            storage.clearProviderKey(profileName)
+            mutableState.update { it.copy(notice = "Removed the saved API key for '" + profileName + "'. Custom headers were kept.") }
+        } catch (e: Exception) {
+            mutableState.update { it.copy(notice = safeMessage(e, "Could not remove the saved API key.")) }
         }
     }
 

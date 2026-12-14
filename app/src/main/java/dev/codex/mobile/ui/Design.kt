@@ -25,6 +25,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -55,7 +57,10 @@ internal val mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.s
 }
 
 @Composable internal fun Glyph(icon: ImageVector, label: String, selected: Boolean = false, onClick: () -> Unit) {
-    IconButton(onClick, Modifier.size(40.dp).clip(compact).background(if (selected) palette.primaryContainer else Color.Transparent)) {
+    val modifier = Modifier.size(40.dp).clip(compact)
+        .background(if (selected) palette.primaryContainer else Color.Transparent)
+        .semantics { if (selected) stateDescription = "Selected" }
+    IconButton(onClick, modifier) {
         Icon(icon, label, Modifier.size(20.dp), tint = if (selected) palette.primary else palette.secondary)
     }
 }

@@ -4,10 +4,9 @@
 
 | Область | Статус | Следующий шаг |
 |---|---|---|
-| CI и архитектурная проверка | PR #10 и #11 влиты; PR Actions run #8 `49404264795` прошёл architecture check. | Дождаться полного push-to-main run на `be24641`. |
-| Compile, unit tests, lint, debug assembly | PR run #8 прошёл compile/tests, assembleDebug и lint. | Повторно подтвердить все проверки на main push run. |
-| PR #8: app launcher и provider streaming | Влит в `main`; AppStorage, Keystore/DataStore и streaming plain-text UI добавлены. | Проверить main run и реальные вызовы с API provider. |
-| Debug APK artifact | PR run artifact `16814988084` загружен. | Дождаться main run и получить подтверждённый main artifact. Установка на устройство ещё не проверена. |
+| CI, architecture, compile/unit tests, lint, debug assembly | Main Actions run [`49404839062`](https://github.com/chitik1011-tech/Codex-mobile/actions/runs/49404839062) прошёл все перечисленные проверки на `be24641`. | Сохранять проверки зелёными для последующих изменений. |
+| PR #8: app launcher и provider streaming | Влит в `main`; AppStorage, Keystore/DataStore и streaming plain-text UI добавлены. PR run #8 также прошёл проверки. | Проверить реальные вызовы с API provider. |
+| Debug APK artifact | Из main run загружен artifact `16815397219` размером 17,272,573 bytes. Отдельно существует PR artifact `16814988084`. | Проверить установку main APK на устройстве; наличие artifact не означает установленное приложение. |
 | Agent runtime и tools | Не полностью подключены к app flow. | Связать runtime и реальные файловые/терминальные инструменты с UI, проверить разрешения и отмену. |
 | GitHub и MCP | Интеграционные модули есть; GitHub/MCP authentication и полный app flow не подтверждены. | Реализовать и проверить OAuth/token flows, разрешения и реальные вызовы. |
 | SAF, редактор и Room | Не завершены как сквозной пользовательский workflow. | Добавить выбор рабочего каталога, редактирование и сохранённую историю с восстановлением. |
@@ -17,8 +16,6 @@
 
 ## Следующие шаги
 
-1. Дождаться успешного push-to-main CI после `be24641` и записать результат.
-2. Получить main debug APK artifact и проверить установку на Android-устройстве.
-3. Довести перечисленные сквозные функции, повторяя CI и реальные пользовательские сценарии.
-
-Успех PR Actions run не следует представлять как проверку на main или подтверждение полной готовности приложения.
+1. Установить main debug APK и проверить базовые provider/storage flows на Android-устройстве.
+2. Довести перечисленные сквозные функции, повторяя CI и реальные пользовательские сценарии.
+3. Не считать зелёный CI подтверждением функций, которые не подключены к приложению или не проверены на устройстве.
